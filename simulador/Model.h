@@ -12,8 +12,9 @@
 // copiado por valor no histórico (D16). Alterações neste arquivo são
 // combinadas com a dupla antes.
 //
-// Requisitos: A1.2, A1.3, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3.
-// Decisões: D1, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37.
+// Requisitos: A1.2, A1.3, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3, B2,
+// B2.1, B2.2.
+// Decisões: D1, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37, D39–D47.
 // =============================================================================
 #pragma once
 
@@ -56,9 +57,20 @@ enum class TaskState {
 
 // Tipo de tarefa e de servidor (design.md §14). O parser escolhe o tipo pelo
 // sinal do período: > 0 periódica, 0 aperiódica [B1.2], < 0 esporádica
-// [B1.3]. Server fica para a Etapa B2; ServerType já é lido do id (D37).
+// [B1.3]. Um servidor continua com kind = Periodic, porque o B2 o define como
+// tarefa periódica (e a resposta do professor manda tratá-lo como tal, R4);
+// o que o distingue é ServerType, lido do id (D37, D39). O valor
+// TaskKind::Server ficou do planejamento e não é usado.
 enum class TaskKind   { Periodic, Aperiodic, Sporadic, Server };
 enum class ServerType { None, BS, PS, DS, SS };
+
+// Reposição de capacidade agendada de um Sporadic Server (D45, R9): no
+// instante 'at', o servidor recupera 'amount' unidades, exatamente o que
+// consumiu no intervalo ativo que começou em at − período.
+struct Replenishment {
+    Tick at = 0;      // instante da reposição = início do intervalo ativo + T_s
+    Tick amount = 0;  // capacidade consumida naquele intervalo
+};
 
 // Uma ocorrência (job) de uma tarefa (D5): cada período da periódica, a única
 // ativação da aperiódica, cada instante da esporádica. Uma ativação que chega
@@ -99,7 +111,7 @@ struct Task {
     // Vazio nas periódicas e aperiódicas.
     std::vector<Tick> sporadicOffsets;
     TaskKind kind = TaskKind::Periodic;     // definido pelo sinal do período
-    ServerType server = ServerType::None;   // pelo prefixo do id (D37); a política do servidor é da Etapa B2
+    ServerType server = ServerType::None;   // pelo prefixo do id (D37); política na Etapa B2 (D39–D47)
     bool ignored = false;          // carregada mas não simulada (esporádica sem instantes, D31)
     std::string ignoredReason;     // motivo mostrado ao usuário
 
@@ -120,7 +132,23 @@ struct Task {
     // Reservados para o Projeto B (sem uso no A)
     int basePriority = 0, effPriority = 0;  // herança e teto de prioridade
     std::string blockReason;                // causa da suspensão (manual no A; mutex, E/S no B)
-    Tick serverBudget = 0;                  // orçamento de servidor
+
+    // Etapa B2 — servidores (D39–D47)
+    // Capacidade restante do servidor PS/DS/SS (C_s = duration no máximo).
+    // Cada CPU que executa uma aperiódica dele consome 1 por tick (R7). No BS
+    // fica 0: ele não tem capacidade (R3).
+    Tick serverBudget = 0;
+    // Na aperiódica/esporádica: índice do servidor que a retirou da fila de
+    // aperiódicas; -1 = livre (na fila ou sem servidor no sistema). A
+    // aperiódica fica presa a esse servidor até concluir a ocorrência, mesmo
+    // se ele perder a CPU ou a capacidade (B2.2, R5). Com cpus[c].taskIndex,
+    // diz ao Gantt "o servidor X executa a aperiódica Y na CPU c".
+    int servedBy = -1;
+    // Só no Sporadic Server (R9, D45): início do intervalo ativo aberto (-1 =
+    // nenhum), capacidade consumida nele e reposições já agendadas.
+    Tick ssIntervalStart = -1;
+    Tick ssConsumed = 0;
+    std::vector<Replenishment> ssReplenishments;
 };
 
 // Ocorrência corrente da tarefa, ou nullptr se não há nenhuma pendente.
@@ -172,19 +200,39 @@ inline ServerType serverTypeFromId(const std::string& id) {
     return ServerType::None;
 }
 
-// Há algum servidor (BSxx/PSxx/DSxx/SSxx) simulado no sistema? Decide para
-// onde vão as aperiódicas/esporádicas liberadas (D34, D35):
+// A tarefa é um servidor (BSxx/PSxx/DSxx/SSxx com período > 0) [B2] (D37)?
+inline bool isServer(const Task& t) {
+    return t.server != ServerType::None;
+}
+
+// Servidor com capacidade (PS, DS ou SS): consome serverBudget ao executar.
+// O BS segue o capítulo e não tem capacidade (R3, D42).
+inline bool usesBudget(const Task& t) {
+    return t.server == ServerType::PS || t.server == ServerType::DS || t.server == ServerType::SS;
+}
+
+// Capacidade no instante 0 (e ao entrar por AddTask): cheia, C_s = duracao
+// [B2.1]. O PS a perde na 1ª ativação se não houver aperiódica (D43).
+inline Tick initialBudget(const Task& t) {
+    return usesBudget(t) ? t.duration : 0;
+}
+
+// Há algum servidor (BSxx/PSxx/DSxx/SSxx) simulado e ainda vivo no sistema?
+// Decide para onde vão as aperiódicas/esporádicas liberadas (D34, D35):
 //  - sem servidor: resposta do professor no canal da turma (26/11/2026), "Se
 //    não tiver nenhum servidor, as tarefas aperiódicas concorrem com as
 //    periódicas diretamente": entram na fila de prontos comum e disputam CPU
-//    pelo escalonador (RM/EDF);
+//    pelo escalonador (RM/EDF) (R1);
 //  - com servidor: entram na fila de aperiódicas, que só os servidores
-//    atendem [B1.1, B2.2]. A política dos servidores é da Etapa B2; até lá
-//    elas esperam nessa fila sem executar.
+//    atendem [B1.1, B2.2] (D39–D47).
+// Servidor terminado não conta: se o usuário remove todos os servidores, as
+// aperiódicas pendentes passam a concorrer direto, sem recriar nada (R2). Um
+// servidor só termina sozinho quando não há aperiódica para ele (D47), então
+// isso só muda algo depois de uma edição.
 // Recebe o vetor inteiro porque o sistema muda durante a simulação (AddTask).
 inline bool hasServer(const std::vector<Task>& tasks) {
     for (const Task& t : tasks) {
-        if (!t.ignored && t.server != ServerType::None) return true;
+        if (!t.ignored && isServer(t) && t.state != TaskState::Terminated) return true;
     }
     return false;
 }
@@ -198,8 +246,11 @@ inline bool usesAperiodicQueue(const Task& t, bool serverPresent) {
 // Tarefa que disputa CPU pelo escalonador (RM, EDF, ...): pronta ou
 // executando, simulada e fora da fila de aperiódicas. Sem servidor, a
 // aperiódica/esporádica também disputa (resposta do professor, 26/11/2026).
+// PS/DS/SS disputam como tarefas periódicas comuns (R4) quando têm trabalho
+// e capacidade (estado Ready/Running, D46). O BS não entra no escalonador:
+// ele só usa as CPUs que sobram depois de todas as candidatas (R3, D42).
 inline bool isCandidate(const Task& t, bool serverPresent) {
-    return !t.ignored && !usesAperiodicQueue(t, serverPresent) &&
+    return !t.ignored && !usesAperiodicQueue(t, serverPresent) && t.server != ServerType::BS &&
            (t.state == TaskState::Ready || t.state == TaskState::Running);
 }
 
@@ -269,7 +320,10 @@ inline bool naturalIdLess(const std::string& a, const std::string& b) {
 
 struct CPU {
     int id = 0;            // índice 0..n-1; a interface mostra id+1 ("CPU1")
-    int taskIndex = -1;    // tarefa em execução (índice em tasks); -1 = desligada [A1.2]
+    // Tarefa em execução (índice em tasks); -1 = desligada [A1.2]. Quando um
+    // servidor atende uma aperiódica, aqui fica a aperiódica, e o servidor
+    // está em tasks[taskIndex].servedBy (D39): cada CPU executa uma tarefa só.
+    int taskIndex = -1;
     bool on = true;        // false = desligada [A1.2]; começa true para registrar só as transições
     int quantumUsed = 0;   // ticks seguidos da tarefa atual, para algoritmos com quantum (D13)
     Tick ticksBusy = 0;    // ticks executando alguma tarefa
@@ -321,9 +375,9 @@ struct SystemSnapshot {
     // usada só quando há servidor: separada da readyQueue para não interferir
     // nas periódicas [B1.1] (design.md §14, D34). Ordem: prazo absoluto (EDF)
     // e, em empate, ativação (FIFO) e índice; as sem prazo (NO_DEADLINE) ficam
-    // no fim, em FIFO. GANCHO DA ETAPA B2: os servidores tiram tarefas daqui;
-    // a tarefa retirada sai da fila e fica inacessível aos outros servidores
-    // [B2.2]. No B1 nenhum servidor a consome ainda.
+    // no fim, em FIFO (R6). Os servidores tiram tarefas daqui no despacho; a
+    // tarefa retirada sai da fila (Task::servedBy) e fica inacessível aos
+    // outros servidores [B2.2] (D41). Por isso a fila só tem as livres.
     std::vector<int> aperiodicQueue;
     std::vector<CPU> cpus;                  // uma por CPU; o tamanho muda com a edição [A3.1]
     std::vector<Occurrence> occurrences;    // eventos deste instante

@@ -11,12 +11,14 @@
 // Projeto B (Etapa B1): aperiódicas e esporádicas são liberadas como as
 // periódicas (ocorrência + Arrival). Sem servidor no sistema, disputam CPU
 // direto com as periódicas pelo escalonador (resposta do professor, 26/11/2026);
-// com servidor, esperam na fila de aperiódicas [B1.1], que os servidores da
-// Etapa B2 vão atender.
+// com servidor, esperam na fila de aperiódicas [B1.1].
+// Etapa B2: os servidores BS/PS/DS/SS tiram aperiódicas dessa fila e as
+// executam nas CPUs, gastando a capacidade (updateServers, chooseTasks,
+// dispatch, runOneTick; D39–D47).
 //
 // Requisitos: A1.1, A1.2, A1.4, A1.5, A3.3 (perda de prazo), A4.3, A4.4,
-// B1.1, B1.2, B1.3.
-// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28, D32–D38.
+// B1.1, B1.2, B1.3, B2, B2.1, B2.2.
+// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28, D32–D48.
 // =============================================================================
 #pragma once
 #include <cstddef>
@@ -44,15 +46,15 @@ SystemSnapshot makeNext(const SystemSnapshot& prev);
 bool finished(const SystemSnapshot& s);
 
 // Nada mais muda sem edição do usuário: toda tarefa simulada está terminada,
-// suspensa ou (com servidor no sistema) esperando na fila de aperiódicas,
-// com todas as ativações feitas (activationLimit) e sem prazo futuro a
-// registrar. Nenhuma delas termina sozinha (no B1 nenhum servidor atende a
-// fila de aperiódicas, D38), então runToEnd para aqui com aviso.
+// suspensa, ou é uma aperiódica/servidor que só espera por uma tarefa
+// suspensa (aperiódica suspensa, ou servidor suspenso que a prendeu), com
+// todas as ativações feitas e sem prazo futuro a registrar. Nenhuma delas
+// termina sozinha, então runToEnd para aqui com aviso (D38, D48).
 bool stalled(const SystemSnapshot& s);
 
 // As duas metades de um instante (design.md §6). A edição manual é aplicada
 // entre elas (D28).
-void beginInstant       (SystemSnapshot& s);  // conclusões -> ativações -> perdas de prazo
+void beginInstant       (SystemSnapshot& s);  // conclusões -> ativações -> servidores -> perdas de prazo
 void scheduleAndDispatch(SystemSnapshot& s);  // escalonador -> chooseTasks -> dispatch
 
 // Etapas, na ordem em que makeNext as chama.
@@ -60,16 +62,30 @@ void scheduleAndDispatch(SystemSnapshot& s);  // escalonador -> chooseTasks -> d
 // Padrão adotado: a ordem fixa abaixo (design.md §6).
 void runOneTick        (SystemSnapshot& s);  // 1. executa [t, t+1) com as CPUs decididas em t
 void finishActivations (SystemSnapshot& s);  // 2. conclusões no instante t+1
-void releaseActivations(SystemSnapshot& s);  // 3. ativações
+void releaseActivations(SystemSnapshot& s);  // 3. ativações (e fim do PS/DS/SS, D47)
+// 3b. servidores (Etapa B2): capacidade, reposição, intervalo ativo do SS,
+//     chegada e fim do BS, e quem tem trabalho para disputar CPU (D42–D47).
+//     Idempotente: a edição manual o chama de novo no mesmo instante (D28).
+void updateServers     (SystemSnapshot& s);
 void checkDeadlines    (SystemSnapshot& s);  // 4. perdas de prazo
+
+// Uma CPU ocupada em [tick, tick+1): a tarefa que executa nela e, se for uma
+// aperiódica atendida por servidor, o índice do servidor (D39, D40).
+struct Slot {
+    int task = -1;       // tarefa que ocupa a CPU (índice em tasks)
+    int server = -1;     // servidor que atende 'task'; -1 = executa por conta própria
+    bool drawn = false;  // escolhida por sorteio, critério (5) do A4.3 (ícone no Gantt)
+};
+
 // 5. quem executa: os grupos do escalonador em ordem até ocupar as CPUs; só o
-//    grupo empatado que não cabe é sorteado (critério 5 do A4.3). 'drawn'
-//    recebe as escolhidas por sorteio (ícone no Gantt).
-std::vector<int> chooseTasks(const SystemSnapshot& s, const PriorityGroups& groups,
-                             std::vector<int>& drawn);
-// 6. despacho: preempção, afinidade de CPU, CPU ligada/desligada, filas de
+//    grupo empatado que não cabe é sorteado (critério 5 do A4.3). Um servidor
+//    com k aperiódicas e capacidade c ocupa até min(k, c) CPUs na prioridade
+//    dele (R7, R8, D40); o BS fica com as CPUs que sobram (R3, D42).
+std::vector<Slot> chooseTasks(const SystemSnapshot& s, const PriorityGroups& groups);
+// 6. despacho: retirada exclusiva da fila de aperiódicas (B2.2), preempção,
+//    afinidade de CPU, estado dos servidores, CPU ligada/desligada, filas de
 //    prontos e de aperiódicas.
-void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vector<int>& drawn);
+void dispatch(SystemSnapshot& s, const std::vector<Slot>& slots);
 
 // Valida 'edit' contra 's' (já depois de beginInstant) e, se aceita, aplica e
 // registra a ocorrência ManualEdit. Se recusada, devolve ok = false com o

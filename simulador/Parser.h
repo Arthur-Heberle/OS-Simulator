@@ -21,8 +21,8 @@
 // verificação do intervalo mínimo entre eles. No Projeto A o período negativo
 // era erro (Q10: "no A é erro, no B tem suas particularidades").
 //
-// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3.
-// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37; respostas Q10 e
+// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3, B2, B2.1.
+// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37, D42; respostas Q10 e
 // Q12 e resposta do professor no canal da turma (26/11/2026) sobre
 // aperiódicas sem servidor.
 // =============================================================================
@@ -71,7 +71,8 @@ enum class MsgCode {
     NoValidTasks,
     AperiodicDirect,
     AperiodicWaitServer,
-    ServerPending,
+    ServerRecognized,
+    ServerBackground,
     SporadicUnsorted,
     SporadicEmpty,
     SporadicDefaultDeadline,
@@ -128,9 +129,14 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
      {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e nenhum servidor (BSxx, PSxx, DSxx ou SSxx): elas concorrem pela CPU diretamente com as periódicas, na mesma fila de prontos. No RM, a prioridade delas vem do prazo relativo (sem prazo = menor prioridade)."}},
     // Com servidor: esperam na fila de aperiódicas [B1.1, B2.2] (D34, D38).
     {MsgCode::AperiodicWaitServer,
-     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e servidor(es) ({}): elas esperam na fila de aperiódicas, que só os servidores atendem. A política dos servidores ainda não foi implementada (Etapa B2), então nesta versão elas não executam."}},
-    {MsgCode::ServerPending,
-     {Severity::Warning, "Linha {}: a tarefa '{}' é um servidor ({}). A política do servidor ainda não foi implementada (Etapa B2): por enquanto ela executa como uma tarefa periódica comum."}},
+     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e servidor(es) ({}): elas esperam na fila de aperiódicas e são executadas pelos servidores, sem disputar a CPU com as periódicas."}},
+    // Servidor reconhecido pelo id [B2] (D37): o usuário vê como os campos
+    // foram lidos [B2.1].
+    {MsgCode::ServerRecognized,
+     {Severity::Warning, "Linha {}: a tarefa '{}' é um servidor ({}): capacidade {} (campo duracao) e período {}; ele executa as tarefas aperiódicas/esporádicas e é escalonado como uma tarefa periódica."}},
+    // BS do capítulo (resposta do professor: seguir o capítulo) (R3, D42).
+    {MsgCode::ServerBackground,
+     {Severity::Warning, "Linha {}: a tarefa '{}' é um Background Server. Como no capítulo, ele não tem capacidade nem período: executa as aperiódicas/esporádicas só nas CPUs que nenhuma outra tarefa usa (prioridade abaixo de todas). Os campos duracao, periodo e prazo dele não limitam nada."}},
     {MsgCode::SporadicUnsorted,
      {Severity::Warning, "Linha {}: os instantes da tarefa esporádica '{}' não estavam em ordem crescente e foram ordenados: {}."}},
     {MsgCode::SporadicEmpty,

@@ -556,15 +556,19 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
         }
     } else {
         // Id BSxx/PSxx/DSxx/SSxx com período > 0 é um servidor [B2] (D37): o
-        // tipo fica no TCB, o que já manda as aperiódicas para a fila de
-        // aperiódicas (D34). GANCHO DA ETAPA B2: a política do servidor;
-        // até lá ele executa como periódica comum, como no A (Q12).
+        // tipo fica no TCB, o que manda as aperiódicas para a fila de
+        // aperiódicas (D34) e liga a política do servidor no motor (D39–D47).
+        // Os demais campos mantêm a semântica [B2.1]: duracao = capacidade,
+        // periodo = período do servidor.
         task.server = serverTypeFromId(task.id);
-        if (task.server != ServerType::None) {
+        if (task.server == ServerType::BS) {
+            addMessage(result, MsgCode::ServerBackground, {line, task.id});
+        } else if (task.server != ServerType::None) {
             static const char* const names[] = {"", "Background Server", "Polling Server",
                                                 "Deferrable Server", "Sporadic Server"};
-            addMessage(result, MsgCode::ServerPending,
-                       {line, task.id, names[static_cast<int>(task.server)]});
+            addMessage(result, MsgCode::ServerRecognized,
+                       {line, task.id, names[static_cast<int>(task.server)], std::to_string(task.duration),
+                        std::to_string(task.period)});
         }
         if (task.deadline == 0) {
             task.deadline = task.period;

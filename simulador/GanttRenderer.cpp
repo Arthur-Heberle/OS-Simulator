@@ -553,8 +553,10 @@ void GanttRenderer::paint(QPainter& p, const QRectF& visible, const std::vector<
         auto flush = [&](Tick end) {
             if (runCell != Cell::None && end > runStart) {
                 const Task& at = history[runStart].tasks[i];
+                // Servidor executando não ocupa CPU própria (cpu = -1, D39): a
+                // barra fica sem rótulo; a CPU aparece na linha da aperiódica.
                 drawBar(p, barRect(L.xOf(runStart), L.xOf(end), top, rh), runCell, taskColor(at),
-                        runCell == Cell::Running ? QStringLiteral("CPU%1").arg(runCpu + 1) : QString());
+                        runCell == Cell::Running && runCpu >= 0 ? QStringLiteral("CPU%1").arg(runCpu + 1) : QString());
             }
         };
         for (Tick k = t0; k < t1 && k <= lastIndex; ++k) {
@@ -695,13 +697,20 @@ QString GanttRenderer::describe(const std::vector<SystemSnapshot>& history, std:
         switch (t.state) {
             case TaskState::NotArrived: state = QStringLiteral("ainda não chegou"); break;
             case TaskState::Ready:      state = QStringLiteral("pronta (aguardando CPU)"); break;
-            case TaskState::Running:    state = QStringLiteral("executando na CPU%1").arg(t.cpu + 1); break;
+            case TaskState::Running:
+                // Servidor executa por meio das aperiódicas que atende (D39).
+                state = t.cpu < 0 ? QStringLiteral("executando aperiódicas")
+                                  : QStringLiteral("executando na CPU%1").arg(t.cpu + 1);
+                break;
             case TaskState::Dormant:    state = QStringLiteral("dormente (aguardando a próxima ativação)"); break;
             case TaskState::Suspended:  state = QStringLiteral("suspensa (%1)").arg(qs(t.blockReason)); break;
             case TaskState::Terminated: state = QStringLiteral("terminada"); break;
         }
         QString text = QStringLiteral("Tarefa %1 — instante %2\nEstado: %3").arg(qs(t.id)).arg(k).arg(state);
-        if (const Job* job = currentJob(t)) {
+        // Etapa B2: capacidade do servidor e servidor da aperiódica (D39).
+        if (usesBudget(t)) text += QStringLiteral("\nCapacidade restante: %1 de %2").arg(t.serverBudget).arg(t.duration);
+        if (t.servedBy >= 0) text += QStringLiteral("\nAtendida pelo servidor %1").arg(qs(s.tasks[t.servedBy].id));
+        if (const Job* job = currentJob(t); job && !isServer(t)) {
             text += QStringLiteral("\nOcorrência %1: restam %2 de %3; prazo absoluto %4%5")
                         .arg(t.completed + 1).arg(job->remaining).arg(job->duration)
                         // aperiódica sem prazo (D32): texto em vez do maior número de 64 bits
@@ -729,6 +738,10 @@ QString GanttRenderer::describe(const std::vector<SystemSnapshot>& history, std:
         QString text = QStringLiteral("CPU%1 — instante %2: ").arg(cpu + 1).arg(k);
         text += c.taskIndex >= 0 ? QStringLiteral("executando a tarefa %1").arg(qs(s.tasks[c.taskIndex].id))
                                  : QStringLiteral("desligada");
+        // Aperiódica atendida por servidor: "o servidor X executa a aperiódica Y" (D39).
+        if (c.taskIndex >= 0 && s.tasks[c.taskIndex].servedBy >= 0) {
+            text += QStringLiteral(" (servidor %1)").arg(qs(s.tasks[s.tasks[c.taskIndex].servedBy].id));
+        }
         text += QStringLiteral("\nAté aqui: %1 tick(s) ocupada, %2 desligada").arg(c.ticksBusy).arg(c.ticksOff);
         return text;
     }
