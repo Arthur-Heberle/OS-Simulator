@@ -207,6 +207,19 @@ Regras: capítulo §2.8.1 + respostas do professor R3–R9 (`docs/respostas-prof
 
 **Fuzz B2:** 1000 sistemas (100 com `--rapido`) com 0–3 periódicas, 1–3 servidores de tipo sorteado e 1–5 aperiódicas/esporádicas, RM/EDF, 1–3 CPUs: invariantes 1–14; tudo termina (nada trava) com a invariante 6; conservação do SS (`restante + reposições agendadas + consumo do intervalo aberto = C`); com só BS, as periódicas idênticas às do sistema sem aperiódicas; determinismo a cada 10.
 
+## 7d. Etapa B4 — estilo das células do Gantt (Projeto B)
+
+Decisões D59–D64. Implementado em `tests.cpp` (`testGanttCells`), sobre a função pura `ganttCellOf` (`Model.h`), que decide o estilo de cada célula (tarefa × instante). O desenho com `QPainter` não tem teste automático: é conferido nas imagens exportadas por `sim_gui --exportar` (checklist abaixo).
+
+| Caso | Esperado |
+|---|---|
+| B2-5 (professor, 2 CPUs) | em 5: SS01 `ServerRunning`, A1 e A2 `AperiodicRunning`; em 10: A2 presa ao SS sem capacidade = `Ready`, SS dormente = `None`; em 0: A1 ainda não chegou = `None`. Em **todo** instante: servidor `ServerRunning` ⇒ alguma CPU executa uma aperiódica com `servedBy` = ele; aperiódica `AperiodicRunning` ⇒ está numa CPU |
+| B2-2 (PS) | em 0: A (periódica) `Running`, PS dormente `None`; em 10: PS `ServerRunning`, C `AperiodicRunning`, B preemptada `Ready` |
+| B1-1 (sem servidor) | em 0: T1 `Running`, A `Ready`; em 2: A `AperiodicRunning` (também sem servidor, D60), T1 dormente `None` |
+| TCB montado à mão | aperiódica ou servidor `Suspended` ⇒ `Suspended`; `Terminated` ⇒ `None`; servidor `Ready` ⇒ `Ready` (D61) |
+
+**Conferência visual (PNG e SVG de `sim_gui --exportar`):** servidor executando = hachura "\" na cor dele; aperiódica/esporádica executando = cor sólida com borda tracejada preta e branca e `CPUk`; periódica = cor sólida com contorno fino; pronta = branco; CPU desligada = hachura "/" cinza; no painel de CPUs, "A1 (SS01)" quando o rótulo cabe; a legenda tem as duas entradas novas; as setas de chegada e término aparecem a cada ativação da aperiódica/esporádica (Q5); eixo Y decrescente por id (A2.5).
+
 ## 8. Qualidade de build
 
 - Compila do zero em pasta limpa seguindo só os comentários do `CMakeLists.txt`, com `-Wall -Wextra -Wpedantic` **sem warnings**.
