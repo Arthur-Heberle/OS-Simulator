@@ -1,6 +1,7 @@
 // =============================================================================
 // Simulator.cpp — Motor da simulação (design.md §6) e classe Simulator.
-// Contrato em Simulator.h.
+// Contrato em Simulator.h. A política dos servidores da Etapa B2 (BS, PS, DS,
+// SS) está na seção "Servidores" abaixo (D39–D47).
 // =============================================================================
 #include "Simulator.h"
 #include "Parser.h"   // regras de validação do arquivo (AddTask, SetColor)
@@ -18,10 +19,14 @@
 // Um instante é processado em duas metades; a edição manual entra entre elas
 // (D28), para o escalonador já ver o estado editado.
 
-// 1ª metade: conclusões -> ativações -> perdas de prazo.
+// 1ª metade: conclusões -> ativações -> servidores -> perdas de prazo. Os
+// servidores vêm depois das ativações para enxergar as aperiódicas que chegam
+// neste mesmo instante: no capítulo, a aperiódica que chega junto com a
+// ativação do PS é atendida (Fig. 2.15, t = 5) (D43).
 void beginInstant(SystemSnapshot& s) {
     finishActivations(s);
     releaseActivations(s);
+    updateServers(s);
     checkDeadlines(s);
 }
 
@@ -33,12 +38,9 @@ void scheduleAndDispatch(SystemSnapshot& s) {
 
     // Escolhe quem executa e despacha. Sem servidor, as aperiódicas/
     // esporádicas já estão entre as candidatas do escalonador (D35); com
-    // servidor, esperam na fila de aperiódicas (D34).
-    // GANCHO DA ETAPA B2: aqui os servidores escolhidos passarão a executar
-    // uma tarefa retirada da fila de aperiódicas [B2.2].
-    std::vector<int> drawn;
-    std::vector<int> chosen = chooseTasks(s, groups, drawn);
-    dispatch(s, chosen, drawn);
+    // servidor, são os servidores escolhidos que as executam, retirando-as
+    // da fila de aperiódicas [B2.2] (D40, D41).
+    dispatch(s, chooseTasks(s, groups));
 }
 
 SystemSnapshot baseState(const Config& config) {
@@ -51,6 +53,7 @@ SystemSnapshot baseState(const Config& config) {
     for (Task& task : s.tasks) {
         // Primeira ativação: o ingresso; na esporádica, ingresso + 1º instante [B1.3].
         task.nextRelease = firstRelease(task);
+        task.serverBudget = initialBudget(task);  // servidor começa com a capacidade cheia
     }
     s.cpus.resize(config.cpuCount);
     for (int i = 0; i < config.cpuCount; i++) {
@@ -86,27 +89,62 @@ bool finished(const SystemSnapshot& s) {
     return true;
 }
 
-// Tarefa parada até o usuário (ou um servidor) agir: suspensa, ou
-// aperiódica/esporádica pronta na fila de aperiódicas. GANCHO DA ETAPA B2: no
-// B1 nenhum servidor atende essa fila, então ela não sai dali sozinha (D38);
-// quando os servidores existirem, só conta como parada se nenhum servidor
-// puder mais atendê-la.
-static bool waitsIndefinitely(const Task& t, bool serverPresent) {
+// Ainda falta registrar uma perda de prazo de alguma ocorrência pendente
+// (sem prazo, NO_DEADLINE, nunca há)? Enquanto faltar, o tempo ainda muda algo.
+static bool deadlineAhead(const Task& t, Tick now) {
+    for (const Job& job : t.jobs) {
+        if (!job.missed && job.absDeadline != NO_DEADLINE && job.absDeadline > now) return true;
+    }
+    return false;
+}
+
+// Aperiódica/esporádica que nunca mais executa sem o usuário agir (D38, D48):
+// já liberou todas as ocorrências, não tem perda de prazo por registrar e
+// está suspensa, ou pronta à espera de um servidor que não volta sozinho (o
+// servidor que a prendeu está suspenso, ou, se livre, todo servidor vivo
+// está suspenso). Sem servidor no sistema ela disputa a CPU (R1): não para.
+static bool stuckAperiodic(const SystemSnapshot& s, const Task& t, bool serverPresent) {
+    if (t.released < activationLimit(t) || deadlineAhead(t, s.tick)) return false;
     if (t.state == TaskState::Suspended) return true;
-    return t.state == TaskState::Ready && usesAperiodicQueue(t, serverPresent);
+    if (t.state != TaskState::Ready || !usesAperiodicQueue(t, serverPresent)) return false;
+    if (t.servedBy >= 0) return s.tasks[t.servedBy].state == TaskState::Suspended;
+    for (const Task& other : s.tasks) {
+        if (!other.ignored && isServer(other) && other.state != TaskState::Terminated &&
+            other.state != TaskState::Suspended) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool stalled(const SystemSnapshot& s) {
     const bool serverPresent = hasServer(s.tasks);
     bool anyBlocked = false;
-    for (const Task& t : s.tasks) {
+    for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+        const Task& t = s.tasks[i];
         if (t.ignored || t.state == TaskState::Terminated) continue;
-        // Periódica comum (ex.: um servidor ainda sem política) continua
-        // avançando: só para quando ela também terminar.
-        if (!waitsIndefinitely(t, serverPresent) || t.released < activationLimit(t)) return false;
-        for (const Job& job : t.jobs) {
-            // Perda de prazo ainda por registrar (sem prazo, NO_DEADLINE, nunca há).
-            if (!job.missed && job.absDeadline != NO_DEADLINE && job.absDeadline > s.tick) return false;
+        if (isServer(t)) {
+            // Servidor (D47): enquanto não fez as 10 ativações (o BS não tem
+            // ativações) o tempo ainda muda algo. Depois, só fica vivo por
+            // causa de aperiódicas que pode atender; se todas estão paradas
+            // para sempre, ele também está.
+            if (t.server != ServerType::BS && t.released < PERIODIC_ACTIVATION_LIMIT) return false;
+            bool hasWork = false;
+            for (const Task& a : s.tasks) {
+                if (a.ignored || !isAperiodicKind(a) || a.state == TaskState::Terminated) continue;
+                if (a.servedBy != -1 && a.servedBy != i) continue;
+                if (!stuckAperiodic(s, a, serverPresent)) return false;
+                hasWork = true;
+            }
+            if (!hasWork) return false;  // sem trabalho ele termina na próxima fronteira (D47)
+            anyBlocked = true;
+            continue;
+        }
+        if (isAperiodicKind(t)) {
+            if (!stuckAperiodic(s, t, serverPresent)) return false;
+        } else if (t.state != TaskState::Suspended || t.released < activationLimit(t) ||
+                   deadlineAhead(t, s.tick)) {
+            return false;  // periódica ativa, ou suspensa que ainda tem ativação ou prazo pela frente
         }
         anyBlocked = true;
     }
@@ -131,11 +169,28 @@ void runOneTick(SystemSnapshot& s) {
             task.runTicks++;
             cpu.ticksBusy++;
             cpu.quantumUsed++;
+            // Aperiódica atendida por servidor: cada CPU gasta 1 de capacidade
+            // por tick, da capacidade global do servidor (R7, D40). O BS não
+            // tem capacidade (R3).
+            if (task.servedBy >= 0) {
+                Task& server = s.tasks[task.servedBy];
+                if (usesBudget(server)) server.serverBudget--;
+                if (server.server == ServerType::SS) {
+                    // Consumo do intervalo ativo (R9). updateServers sempre o
+                    // abre antes de o SS executar; a abertura aqui é só
+                    // defensiva, para nenhum consumo ficar sem reposição.
+                    if (server.ssIntervalStart < 0) server.ssIntervalStart = s.tick;
+                    server.ssConsumed++;
+                }
+            }
         }
     }
-    // Tempo de espera: tarefas prontas que não executaram neste tick.
     for (Task& task : s.tasks) {
+        // Tempo de espera: tarefas prontas que não executaram neste tick.
         if (task.state == TaskState::Ready) task.waitTicks++;
+        // Servidor não ocupa CPU (quem ocupa é a aperiódica, D39): conta os
+        // ticks em que executou por meio de pelo menos uma aperiódica.
+        if (isServer(task) && task.state == TaskState::Running) task.runTicks++;
     }
 }
 
@@ -156,6 +211,9 @@ void finishActivations(SystemSnapshot& s) {
         addOccurrence(s, OccurrenceType::Termination, i, t.cpu);
         t.jobs.erase(t.jobs.begin());
         t.completed++;
+        // A aperiódica fica presa ao servidor só até concluir a ocorrência
+        // (R5); a próxima ocorrência da esporádica volta à fila de aperiódicas.
+        t.servedBy = -1;
         if (t.cpu >= 0) {               // libera a CPU; lastCpu guarda a afinidade (D10)
             s.cpus[t.cpu].taskIndex = -1;
             t.lastCpu = t.cpu;
@@ -174,6 +232,197 @@ void finishActivations(SystemSnapshot& s) {
         } else {
             t.state = TaskState::Dormant;   // espera a próxima ativação sem disputar CPU (D1)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Servidores (Etapa B2) [B2, B2.1, B2.2] (D39–D47)
+// Regras do capítulo §2.8.1 com as respostas do professor (R3–R9):
+//  - BS: sem capacidade; executa aperiódicas só nas CPUs que nenhuma outra
+//    tarefa quis (prioridade abaixo de todas) (R3, D42);
+//  - PS: capacidade cheia a cada ativação; sem aperiódica pendente, perde o
+//    que sobrou até a próxima ativação (D43);
+//  - DS: capacidade cheia a cada ativação, sem acumular; preserva a
+//    capacidade durante o período (D44);
+//  - SS: repõe em início do intervalo ativo + T_s exatamente o que consumiu
+//    no intervalo (R9, D45).
+// PS, DS e SS são tarefas periódicas comuns para o escalonador (R4) e
+// atendem várias aperiódicas ao mesmo tempo, uma por CPU, gastando uma
+// capacidade global (R7, R8).
+// ---------------------------------------------------------------------------
+
+// Ordem da fila de prontos (D3, como no A): ativação da ocorrência corrente e,
+// em empate, índice. O BS pronto (esperando uma CPU livre) não tem ocorrência
+// (D42): vale o ingresso dele.
+static bool releasedBefore(const SystemSnapshot& s, int a, int b) {
+    auto releaseOf = [&s](int i) {
+        const Task& t = s.tasks[i];
+        return t.jobs.empty() ? t.arrival : t.jobs.front().release;
+    };
+    const Tick ra = releaseOf(a);
+    const Tick rb = releaseOf(b);
+    return ra != rb ? ra < rb : a < b;
+}
+
+// Ordem da fila de aperiódicas (D34) e dentro de cada servidor (R6): com
+// prazo, por prazo absoluto (EDF); sem prazo, FIFO por ativação (resposta do
+// professor sobre a §2.8.2). Uma chave só cobre os dois casos: as sem prazo
+// têm NO_DEADLINE, ficam depois das com prazo e empatam entre si, e o empate
+// cai na ativação (FIFO) e no índice.
+static bool aperiodicQueueBefore(const SystemSnapshot& s, int a, int b) {
+    const Tick da = s.tasks[a].jobs.front().absDeadline;
+    const Tick db = s.tasks[b].jobs.front().absDeadline;
+    return da != db ? da < db : releasedBefore(s, a, b);
+}
+
+// Aperiódicas que o servidor 'server' pode executar agora, em ordem R6: as
+// presas a ele e as livres que nenhum servidor despachado antes, neste
+// instante, já retirou ('taken'). Só entram as prontas ou executando: uma
+// aperiódica suspensa pelo usuário espera, mesmo presa (R5).
+static std::vector<int> serverWork(const SystemSnapshot& s, int server, const std::vector<bool>& taken) {
+    std::vector<int> work;
+    for (int j = 0; j < static_cast<int>(s.tasks.size()); ++j) {
+        const Task& a = s.tasks[j];
+        if (a.ignored || !isAperiodicKind(a)) continue;
+        if (a.state != TaskState::Ready && a.state != TaskState::Running) continue;
+        if (a.servedBy == server || (a.servedBy == -1 && !taken[static_cast<std::size_t>(j)])) work.push_back(j);
+    }
+    std::sort(work.begin(), work.end(), [&s](int a, int b) { return aperiodicQueueBefore(s, a, b); });
+    return work;
+}
+
+// "Pedido pendente" do servidor (PS: perde a capacidade sem ele, D43; SS:
+// abre e fecha o intervalo ativo, R9): aperiódica presa a ele que ainda não
+// terminou, ou livre e pronta na fila de aperiódicas.
+static bool hasPendingRequest(const SystemSnapshot& s, int server) {
+    for (const Task& a : s.tasks) {
+        if (a.ignored || !isAperiodicKind(a) || a.state == TaskState::Terminated) continue;
+        if (a.servedBy == server) return true;
+        if (a.servedBy == -1 && (a.state == TaskState::Ready || a.state == TaskState::Running)) return true;
+    }
+    return false;
+}
+
+// O servidor pode terminar? PERGUNTA EM ABERTO Q-B9: pelo A4.4 uma periódica
+// termina após 10 ativações, mas um servidor que parasse aí deixaria
+// aperiódicas sem atendimento. Padrão adotado (D47), único ponto de decisão:
+// o servidor termina depois de pelo menos 10 ativações (o BS não tem
+// ativações, R3) E quando não há aperiódica/esporádica pendente ou futura
+// que ele possa atender: livre (na fila, ainda por chegar, entre duas
+// ocorrências da esporádica, suspensa) ou presa a ele. Quem chama decide o
+// instante: PS/DS/SS só numa fronteira de período (releaseActivations), o BS
+// a qualquer instante (updateServers).
+static bool serverCanFinish(const SystemSnapshot& s, int server) {
+    const Task& t = s.tasks[server];
+    if (t.server != ServerType::BS && t.released < PERIODIC_ACTIVATION_LIMIT) return false;
+    for (const Task& a : s.tasks) {
+        if (a.ignored || !isAperiodicKind(a) || a.state == TaskState::Terminated) continue;
+        if (a.servedBy == -1 || a.servedBy == server) return false;
+    }
+    return true;
+}
+
+// Encerra o servidor (D47): Terminated + TaskFinished, como uma periódica que
+// concluiu a última ocorrência [A4.4]. Não há aperiódica presa a ele
+// (serverCanFinish garantiu).
+static void finishServer(SystemSnapshot& s, int server) {
+    Task& t = s.tasks[server];
+    t.jobs.clear();
+    t.state = TaskState::Terminated;
+    t.finishTime = s.tick;
+    addOccurrence(s, OccurrenceType::TaskFinished, server, -1, "sem aperiódicas a atender");
+}
+
+// Solta as aperiódicas presas ao servidor (ele foi removido ou encerrado pelo
+// usuário): voltam livres, para outro servidor ou, sem servidor, para a fila
+// de prontos (R2). A que estava numa CPU sai dela; o despacho do instante
+// decide de novo quem executa.
+static void releaseHeldAperiodics(SystemSnapshot& s, int server) {
+    for (Task& a : s.tasks) {
+        if (a.servedBy != server) continue;
+        a.servedBy = -1;
+        if (a.state == TaskState::Running) {
+            s.cpus[a.cpu].taskIndex = -1;
+            a.lastCpu = a.cpu;
+            a.cpu = -1;
+            a.state = TaskState::Ready;
+        }
+    }
+}
+
+void updateServers(SystemSnapshot& s) {
+    for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+        Task& t = s.tasks[i];
+        if (t.ignored || !isServer(t) || t.state == TaskState::Terminated) continue;
+
+        if (t.server == ServerType::BS) {
+            // BS (R3, D42): sem ativações nem capacidade. Entra no sistema no
+            // ingresso (um Arrival) e termina quando não há mais aperiódica
+            // para ele (Q-B9). O estado de execução é decidido no despacho.
+            if (t.state == TaskState::NotArrived) {
+                if (s.tick < t.arrival) continue;
+                t.state = TaskState::Dormant;
+                addOccurrence(s, OccurrenceType::Arrival, i, -1, "servidor de background");
+            }
+            if (serverCanFinish(s, i)) finishServer(s, i);
+            continue;
+        }
+        if (t.state == TaskState::NotArrived) continue;  // antes da 1ª ativação: capacidade inicial cheia
+
+        const Tick capacity = t.duration;  // C_s [B2.1]
+        const bool activatedNow = !t.jobs.empty() && t.jobs.front().release == s.tick;
+        const bool pending = hasPendingRequest(s, i);
+        switch (t.server) {
+        case ServerType::PS:
+            // Capacidade cheia na ativação; sem pedido pendente (na ativação
+            // ou porque a fila esvaziou no meio do período), "se suspende" e
+            // perde o que sobrou até a próxima ativação (cap. §2.8.1, D43).
+            if (activatedNow) t.serverBudget = capacity;
+            if (!pending) t.serverBudget = 0;
+            break;
+        case ServerType::DS:
+            // Volta ao máximo a cada ativação, sem acumular; no resto do
+            // período a capacidade fica guardada (cap. §2.8.1, D44).
+            if (activatedNow) t.serverBudget = capacity;
+            break;
+        case ServerType::SS:
+            // Intervalo ativo e reposição (R9, D45), nesta ordem:
+            // 1. fecha o intervalo se acabaram os pedidos ou a capacidade e
+            //    agenda a reposição: início + T_s, do que foi consumido nele;
+            if (t.ssIntervalStart >= 0 && (!pending || t.serverBudget == 0)) {
+                if (t.ssConsumed > 0) {
+                    t.ssReplenishments.push_back(Replenishment{t.ssIntervalStart + t.period, t.ssConsumed});
+                }
+                t.ssIntervalStart = -1;
+                t.ssConsumed = 0;
+            }
+            // 2. aplica as reposições que vencem agora (nunca acima de C_s);
+            for (std::size_t r = 0; r < t.ssReplenishments.size();) {
+                if (t.ssReplenishments[r].at <= s.tick) {
+                    t.serverBudget = std::min(capacity, t.serverBudget + t.ssReplenishments[r].amount);
+                    t.ssReplenishments.erase(t.ssReplenishments.begin() + static_cast<std::ptrdiff_t>(r));
+                } else {
+                    ++r;
+                }
+            }
+            // 3. abre um intervalo se há pedido pendente e capacidade.
+            if (t.ssIntervalStart < 0 && pending && t.serverBudget > 0) {
+                t.ssIntervalStart = s.tick;
+                t.ssConsumed = 0;
+            }
+            break;
+        default:
+            break;
+        }
+
+        // Disputa CPU (Ready) só quem tem capacidade e aperiódica executável;
+        // senão fica ocioso (Dormant) e não ocupa CPU (D46). Running continua
+        // Running: o despacho decide se ainda executa.
+        if (t.state == TaskState::Suspended) continue;
+        std::vector<bool> none(s.tasks.size(), false);
+        const bool canRun = t.serverBudget > 0 && !serverWork(s, i, none).empty();
+        if (canRun && t.state == TaskState::Dormant) t.state = TaskState::Ready;
+        if (!canRun && (t.state == TaskState::Ready || t.state == TaskState::Running)) t.state = TaskState::Dormant;
     }
 }
 
@@ -199,6 +448,25 @@ void releaseActivations(SystemSnapshot& s) {
     for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
         Task& t = s.tasks[i];
         if (t.ignored || t.state == TaskState::Terminated) continue;  // não simulada (D31) ou encerrada
+        if (t.server == ServerType::BS) continue;  // BS: sem ativações (R3); chegada em updateServers
+        if (isServer(t)) {
+            // PS/DS/SS: tarefa periódica comum (R4), mas cada ativação
+            // substitui a anterior (não há ocorrência enfileirada: a
+            // ocorrência só marca o período e o prazo do EDF) (D46). Ativa
+            // além da 10ª enquanto houver aperiódica para ele (Q-B9, D47).
+            if (t.nextRelease != s.tick) continue;
+            if (t.released >= PERIODIC_ACTIVATION_LIMIT && serverCanFinish(s, i)) {
+                finishServer(s, i);
+                continue;
+            }
+            const Tick deadline = t.deadline > 0 ? t.deadline : t.period;
+            t.jobs.assign(1, Job{s.tick, s.tick + deadline, t.duration, t.duration, false});
+            t.released++;
+            t.nextRelease += t.period;
+            addOccurrence(s, OccurrenceType::Arrival, i, -1, "ativação do servidor");
+            if (t.state == TaskState::NotArrived) t.state = TaskState::Dormant;  // updateServers decide se fica pronto
+            continue;
+        }
         if (t.released >= activationLimit(t) || t.nextRelease != s.tick) continue;
 
         const bool queued = !t.jobs.empty();
@@ -225,6 +493,9 @@ void releaseActivations(SystemSnapshot& s) {
 void checkDeadlines(SystemSnapshot& s) {
     for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
         Task& t = s.tasks[i];
+        // O servidor não tem execução própria a cumprir: o prazo da ocorrência
+        // dele só ordena o EDF (R4) e nunca é "perdido" (D46).
+        if (isServer(t)) continue;
         for (Job& job : t.jobs) {
             // '<=' em vez de '==': uma edição de prazo (SetDeadline) pode
             // deixar o prazo absoluto antes do instante atual.
@@ -237,19 +508,58 @@ void checkDeadlines(SystemSnapshot& s) {
     }
 }
 
-std::vector<int> chooseTasks(const SystemSnapshot& s, const PriorityGroups& groups,
-                             std::vector<int>& drawn) {
-    std::vector<int> chosen;
-    drawn.clear();
+std::vector<Slot> chooseTasks(const SystemSnapshot& s, const PriorityGroups& groups) {
+    std::vector<Slot> slots;
     int slotsLeft = static_cast<int>(s.cpus.size());
+    // Aperiódicas livres já retiradas por um servidor neste instante: cada
+    // uma vai para um servidor só (retirada exclusiva, B2.2). Quem é
+    // despachado primeiro, na ordem do escalonador, retira primeiro (D41).
+    std::vector<bool> taken(s.tasks.size(), false);
+
+    // Aperiódicas que o servidor executa agora: até min(k, c) CPUs, as k
+    // primeiras na ordem R6, limitadas pela capacidade c (R7, R8) e pelas
+    // CPUs livres. O BS não tem capacidade: só as CPUs livres limitam (R3).
+    auto serverPicks = [&](int server, int limit, const std::vector<bool>& takenNow) {
+        std::vector<int> work = serverWork(s, server, takenNow);
+        const Task& t = s.tasks[static_cast<std::size_t>(server)];
+        std::size_t n = std::min(work.size(), static_cast<std::size_t>(std::max(0, limit)));
+        if (usesBudget(t)) n = std::min(n, static_cast<std::size_t>(std::max<Tick>(0, t.serverBudget)));
+        work.resize(n);
+        return work;
+    };
+    // Põe a tarefa i nas CPUs: uma CPU, ou as aperiódicas do servidor.
+    auto place = [&](int i, bool drawn) {
+        if (isServer(s.tasks[static_cast<std::size_t>(i)])) {
+            for (int a : serverPicks(i, slotsLeft, taken)) {
+                taken[static_cast<std::size_t>(a)] = true;
+                slots.push_back(Slot{a, i, drawn});
+                --slotsLeft;
+            }
+        } else {
+            slots.push_back(Slot{i, -1, drawn});
+            --slotsLeft;
+        }
+    };
 
     for (const std::vector<int>& group : groups) {
         if (slotsLeft == 0) break;
 
-        if (static_cast<int>(group.size()) <= slotsLeft) {
+        // CPUs que o grupo pede: 1 por tarefa; o servidor pede uma por
+        // aperiódica que pode executar (calculado em sequência, porque uma
+        // aperiódica livre só serve a um servidor).
+        int demand = 0;
+        std::vector<bool> scratch = taken;
+        for (int i : group) {
+            if (!isServer(s.tasks[static_cast<std::size_t>(i)])) { ++demand; continue; }
+            for (int a : serverPicks(i, static_cast<int>(s.cpus.size()), scratch)) {
+                scratch[static_cast<std::size_t>(a)] = true;
+                ++demand;
+            }
+        }
+
+        if (demand <= slotsLeft) {
             // O grupo cabe inteiro nas CPUs livres: sem sorteio.
-            chosen.insert(chosen.end(), group.begin(), group.end());
-            slotsLeft -= static_cast<int>(group.size());
+            for (int i : group) place(i, false);
         } else {
             // Empate que não cabe nas CPUs livres: sorteio, critério (5) do A4.3,
             // pelo hash sem estado (D14). O índice desempata colisões de hash.
@@ -259,48 +569,52 @@ std::vector<int> chooseTasks(const SystemSnapshot& s, const PriorityGroups& grou
                 uint64_t hb = tieHash(s.seed, s.tick, b);
                 return ha != hb ? ha < hb : a < b;
             });
-            for (int i = 0; i < slotsLeft; i++) {
-                chosen.push_back(order[i]);
-                drawn.push_back(order[i]);
+            for (int i : order) {
+                if (slotsLeft == 0) break;
+                place(i, true);
             }
             slotsLeft = 0;
         }
     }
-    return chosen;
+
+    // BS: prioridade abaixo de todas, fora do escalonador; só as CPUs que
+    // sobraram (R3, D42). Vários BS: na ordem do índice (determinística).
+    for (int i = 0; i < static_cast<int>(s.tasks.size()) && slotsLeft > 0; ++i) {
+        const Task& t = s.tasks[static_cast<std::size_t>(i)];
+        if (t.ignored || t.server != ServerType::BS) continue;
+        if (t.state != TaskState::Ready && t.state != TaskState::Running && t.state != TaskState::Dormant) continue;
+        place(i, false);
+    }
+    return slots;
 }
 
-// Ordem da fila de prontos (D3, como no A): ativação da ocorrência corrente e,
-// em empate, índice. Toda tarefa comparada tem ocorrência pendente.
-static bool releasedBefore(const SystemSnapshot& s, int a, int b) {
-    const Tick ra = s.tasks[a].jobs.front().release;
-    const Tick rb = s.tasks[b].jobs.front().release;
-    return ra != rb ? ra < rb : a < b;
-}
-
-// Ordem da fila de aperiódicas (D34), para os servidores da Etapa B2: com
-// prazo, por prazo absoluto (EDF); sem prazo, FIFO por ativação (resposta do
-// professor sobre a §2.8.2). Uma chave só cobre os dois casos: as sem prazo
-// têm NO_DEADLINE, ficam depois das com prazo e empatam entre si, e o empate
-// cai na ativação (FIFO) e no índice.
-static bool aperiodicQueueBefore(const SystemSnapshot& s, int a, int b) {
-    const Tick da = s.tasks[a].jobs.front().absDeadline;
-    const Tick db = s.tasks[b].jobs.front().absDeadline;
-    return da != db ? da < db : releasedBefore(s, a, b);
-}
-
-// Passos 5 e 6: despacho. 'chosen' são as tarefas que executam em
-// [tick, tick+1); 'drawn', as escolhidas por sorteio [A4.3].
-void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vector<int>& drawn) {
+// Passos 5 e 6: despacho. 'slots' são as CPUs ocupadas em [tick, tick+1).
+void dispatch(SystemSnapshot& s, const std::vector<Slot>& slots) {
     const int taskCount = static_cast<int>(s.tasks.size());
     const int cpuCount = static_cast<int>(s.cpus.size());
     std::vector<bool> isChosen(static_cast<std::size_t>(taskCount), false);
-    for (int i : chosen) isChosen[static_cast<std::size_t>(i)] = true;
+    std::vector<int> serving(static_cast<std::size_t>(taskCount), 0);   // CPUs de cada servidor
+    std::vector<bool> serverDrawn(static_cast<std::size_t>(taskCount), false);
+    for (const Slot& slot : slots) {
+        isChosen[static_cast<std::size_t>(slot.task)] = true;
+        if (slot.server >= 0) {
+            ++serving[static_cast<std::size_t>(slot.server)];
+            if (slot.drawn) serverDrawn[static_cast<std::size_t>(slot.server)] = true;
+            // Retirada exclusiva [B2.2]: a aperiódica sai da fila de
+            // aperiódicas e fica presa a este servidor até concluir (R5).
+            s.tasks[static_cast<std::size_t>(slot.task)].servedBy = slot.server;
+        }
+    }
 
-    // (a) Preempção: executava e não foi escolhida. Volta a Ready e libera a CPU.
+    // (a) Preempção: executava numa CPU e não foi escolhida. Volta a Ready e
+    // libera a CPU. O servidor não ocupa CPU (D39): o estado dele é decidido
+    // depois. Aperiódica que para é a que o servidor não pôde mais executar
+    // (perdeu a CPU ou a capacidade): continua presa a ele (R5).
     for (int i = 0; i < taskCount; ++i) {
         Task& t = s.tasks[i];
-        if (t.state != TaskState::Running || isChosen[static_cast<std::size_t>(i)]) continue;
-        addOccurrence(s, OccurrenceType::Preemption, i, t.cpu);
+        if (t.state != TaskState::Running || isChosen[static_cast<std::size_t>(i)] || isServer(t)) continue;
+        addOccurrence(s, OccurrenceType::Preemption, i, t.cpu,
+                      t.servedBy >= 0 ? "espera o servidor " + s.tasks[t.servedBy].id : "");
         s.cpus[t.cpu].taskIndex = -1;
         t.lastCpu = t.cpu;
         t.cpu = -1;
@@ -312,7 +626,8 @@ void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vect
     // vai para uma CPU livre, em duas passadas: primeiro as que podem voltar à
     // última CPU usada; depois as demais, na CPU livre de menor índice. Assim
     // uma tarefa sem afinidade não ocupa a CPU de outra e não força migração.
-    auto start = [&](int i, int c) {
+    auto start = [&](const Slot& slot, int c) {
+        const int i = slot.task;
         Task& t = s.tasks[i];
         CPU& cpu = s.cpus[c];
         cpu.taskIndex = i;
@@ -320,31 +635,57 @@ void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vect
         t.cpu = c;
         t.state = TaskState::Running;
         if (t.firstStart < 0) t.firstStart = s.tick;
-        addOccurrence(s, OccurrenceType::Dispatch, i, c);
+        addOccurrence(s, OccurrenceType::Dispatch, i, c,
+                      slot.server >= 0 ? "servidor " + s.tasks[slot.server].id : "");
         if (t.lastCpu != -1 && t.lastCpu != c) {
             addOccurrence(s, OccurrenceType::Migration, i, c);
             t.migrations++;
         }
-        // Ícone de sorteio quando a escolhida (re)começa [A4.3].
-        if (std::find(drawn.begin(), drawn.end(), i) != drawn.end()) {
-            addOccurrence(s, OccurrenceType::TieBreakDraw, i, c);
-        }
+        // Ícone de sorteio quando a escolhida (re)começa [A4.3]; se o sorteio
+        // escolheu um servidor, o ícone fica na linha do servidor (abaixo).
+        if (slot.drawn && slot.server < 0) addOccurrence(s, OccurrenceType::TieBreakDraw, i, c);
     };
-    std::vector<int> waiting;  // escolhidas sem a CPU de afinidade livre
-    for (int i : chosen) {
-        Task& t = s.tasks[i];
+    std::vector<Slot> waiting;  // escolhidas sem a CPU de afinidade livre
+    for (const Slot& slot : slots) {
+        Task& t = s.tasks[slot.task];
         if (t.state == TaskState::Running) continue;  // (b)
         if (t.lastCpu >= 0 && t.lastCpu < cpuCount && s.cpus[t.lastCpu].taskIndex == -1) {
-            start(i, t.lastCpu);
+            start(slot, t.lastCpu);
         } else {
-            waiting.push_back(i);
+            waiting.push_back(slot);
         }
     }
-    for (int i : waiting) {
+    for (const Slot& slot : waiting) {
         int c = 0;
         while (c < cpuCount && s.cpus[c].taskIndex != -1) ++c;
         if (c == cpuCount) break;  // defensivo: chooseTasks escolhe no máximo uma tarefa por CPU
-        start(i, c);
+        start(slot, c);
+    }
+
+    // Estado dos servidores (D46): executa (Running) se alguma aperiódica dele
+    // está numa CPU; senão espera CPU (Ready) se ainda tem capacidade e
+    // aperiódica executável, ou fica ocioso (Dormant). Perder as CPUs tendo
+    // trabalho e capacidade é uma preempção do servidor.
+    std::vector<bool> none(static_cast<std::size_t>(taskCount), false);
+    for (int i = 0; i < taskCount; ++i) {
+        Task& t = s.tasks[i];
+        if (t.ignored || !isServer(t)) continue;
+        if (t.state != TaskState::Ready && t.state != TaskState::Running && t.state != TaskState::Dormant) continue;
+        const bool wasRunning = t.state == TaskState::Running;
+        if (serving[static_cast<std::size_t>(i)] > 0) {
+            if (!wasRunning && t.firstStart < 0) t.firstStart = s.tick;
+            if (!wasRunning && serverDrawn[static_cast<std::size_t>(i)]) {
+                addOccurrence(s, OccurrenceType::TieBreakDraw, i, -1);
+            }
+            t.state = TaskState::Running;
+            continue;
+        }
+        const bool canRun = (!usesBudget(t) || t.serverBudget > 0) && !serverWork(s, i, none).empty();
+        t.state = canRun ? TaskState::Ready : TaskState::Dormant;
+        if (wasRunning && canRun) {
+            addOccurrence(s, OccurrenceType::Preemption, i, -1);
+            t.preemptions++;
+        }
     }
 
     // (d) CPU sem tarefa é desligada; CPU desligada que recebe tarefa é religada
@@ -363,14 +704,20 @@ void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vect
 
     // Passo 6: filas globais, recalculadas a cada instante a partir dos
     // estados. Pronta vai para a fila de prontos [A1.2]; com servidor no
-    // sistema, a aperiódica/esporádica pronta vai para a fila de aperiódicas,
-    // separada, para não interferir nas periódicas [B1.1] (D34).
+    // sistema, a aperiódica/esporádica pronta e livre vai para a fila de
+    // aperiódicas, separada, para não interferir nas periódicas [B1.1] (D34).
+    // A presa a um servidor não está em fila global: só ele a atende (B2.2).
     const bool serverPresent = hasServer(s.tasks);
     s.readyQueue.clear();
     s.aperiodicQueue.clear();
     for (int i = 0; i < taskCount; ++i) {
-        if (s.tasks[i].state != TaskState::Ready) continue;
-        (usesAperiodicQueue(s.tasks[i], serverPresent) ? s.aperiodicQueue : s.readyQueue).push_back(i);
+        const Task& t = s.tasks[i];
+        if (t.state != TaskState::Ready) continue;
+        if (!usesAperiodicQueue(t, serverPresent)) {
+            s.readyQueue.push_back(i);
+        } else if (t.servedBy == -1) {
+            s.aperiodicQueue.push_back(i);
+        }
     }
     std::sort(s.readyQueue.begin(), s.readyQueue.end(),
               [&s](int a, int b) { return releasedBefore(s, a, b); });
@@ -467,6 +814,24 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         }
     }
     const std::string name = t ? "A tarefa '" + t->id + "'" : "";
+    // Servidores (D48): as edições sem sentido para eles são recusadas com o
+    // motivo [A3.4]. O BS segue o capítulo: duração, período e prazo não
+    // limitam nada (R3), então mudá-los não teria efeito.
+    if (t && isServer(*t)) {
+        if (e.kind == EditKind::SetRemaining) {
+            return refuse(name + " é um servidor: ele não tem tempo de execução próprio, só executa aperiódicas. "
+                          "A capacidade dele é reposta pela política do servidor; para mudá-la, edite a duração.");
+        }
+        if (e.kind == EditKind::ActivateNow) {
+            return refuse(name + " é um servidor: a ativação dele repõe a capacidade e segue o período; "
+                          "antecipá-la mudaria a política do servidor.");
+        }
+        if (t->server == ServerType::BS &&
+            (e.kind == EditKind::SetDuration || e.kind == EditKind::SetPeriod || e.kind == EditKind::SetDeadline)) {
+            return refuse(name + " é um Background Server: como no capítulo, ele não tem capacidade nem período "
+                          "(executa aperiódicas só nas CPUs livres), então duração, período e prazo não mudam nada.");
+        }
+    }
     // Faixa dos parâmetros de tempo: a mesma do arquivo (design.md §8).
     auto checkRange = [&](const std::string& field, long long low) -> std::string {
         if (v < low || v > MAX_FIELD_VALUE) {
@@ -516,6 +881,10 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         t->jobs.clear();
         t->state = TaskState::Terminated;
         t->finishTime = now;
+        // Servidor removido solta as aperiódicas presas a ele (R2, D48);
+        // aperiódica removida deixa de estar presa.
+        if (isServer(*t)) releaseHeldAperiodics(s, e.taskIndex);
+        t->servedBy = -1;
         if (e.kind == EditKind::ForceFinish) {
             s.occurrences.push_back(Occurrence{OccurrenceType::TaskFinished, e.taskIndex, -1, "término forçado"});
             note = "forçou o término de '" + t->id + "'";
@@ -564,6 +933,12 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         if (!bad.empty()) return refuse(bad);
         t->duration = v;  // vale a partir da próxima ocorrência
         note = "duração de '" + t->id + "' = " + std::to_string(v) + " (próximas ocorrências)";
+        // Servidor: a duração é a capacidade C_s [B2.1]; a restante nunca
+        // fica acima do novo máximo (D48).
+        if (usesBudget(*t)) {
+            t->serverBudget = std::min(t->serverBudget, v);
+            note = "capacidade de '" + t->id + "' = " + std::to_string(v);
+        }
         break;
     }
     case EditKind::SetPeriod: {
@@ -678,6 +1053,7 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         }
         // Se for agora, é ativada neste instante; a esporádica, em ingresso + 1º instante.
         added.nextRelease = firstRelease(added);
+        added.serverBudget = initialBudget(added);  // servidor novo entra com a capacidade cheia
         target = static_cast<int>(s.tasks.size());
         s.tasks.push_back(added);
         warning = check.message;
@@ -776,6 +1152,7 @@ EditResult Simulator::applyEdit(const Edit& edit) {
     //    ingresso, prazo reduzido); os dois passos são idempotentes. Depois, o
     //    escalonador decide sobre o estado editado (D28).
     releaseActivations(s);
+    updateServers(s);
     checkDeadlines(s);
     scheduleAndDispatch(s);
 
@@ -794,7 +1171,8 @@ std::size_t estimateSnapshotBytes(const SystemSnapshot& s) {
     for (const Task& t : s.tasks) {
         bytes += sizeof(Task) + t.jobs.capacity() * sizeof(Job) + t.id.capacity() +
                  t.color.capacity() + t.rawEvents.capacity() + t.ignoredReason.capacity() +
-                 t.blockReason.capacity() + t.sporadicOffsets.capacity() * sizeof(Tick);
+                 t.blockReason.capacity() + t.sporadicOffsets.capacity() * sizeof(Tick) +
+                 t.ssReplenishments.capacity() * sizeof(Replenishment);
     }
     bytes += s.cpus.capacity() * sizeof(CPU) + s.readyQueue.capacity() * sizeof(int) +
              s.aperiodicQueue.capacity() * sizeof(int);
@@ -824,11 +1202,11 @@ RunSummary Simulator::advance(Tick target, std::size_t maxBytes, bool stopWhenSt
                                    "Retome-as ou force o término delas.";
             }
             if (!waiting.empty()) {
-                // GANCHO DA ETAPA B2: com os servidores implementados, a fila é atendida (D38).
+                // Aperiódicas presas a um servidor suspenso e servidores que só
+                // esperam aperiódicas suspensas (D48).
                 summary.message += std::string(suspended.empty() ? "" : " Restam também ") +
-                                   "tarefas aperiódicas/esporádicas na fila de aperiódicas (" + waiting +
-                                   "), que só os servidores atendem; a política dos servidores ainda não "
-                                   "foi implementada (Etapa B2).";
+                                   "servidores e aperiódicas/esporádicas (" + waiting +
+                                   ") que só voltam a executar quando uma tarefa suspensa for retomada.";
             }
             break;
         }
