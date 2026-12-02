@@ -243,7 +243,7 @@ A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`do
 | Q-A9 | Escopo de `lista_eventos` (mutex, E/S) no A | Aberta | Guardar texto cru, sem simular (A3.3.5 diz que é do B) |
 | Q-A10 | Ordem dos eventos dentro de um tick | Aberta | Ordem fixa definida em `design.md` §6 |
 | Q-A11 | RG5: Q13 ("tudo tem que estar empacotado", resposta a "binário estático?") vale também para quem usa Qt, ou a pasta com `.exe` + DLLs (Q9) continua aceita? | Aberta (confirmação recomendada) | Pasta `dist/` (Q9, D26). Plano B sem mudar código: Qt compilado estaticamente → um único `.exe` |
-| Q-B1 | Mutex, inversão de prioridade, impasse (objetivos 2 e 3) sem requisito no B | Aberta | Ganchos no modelo; decidir no B |
+| Q-B1 | Mutex, inversão de prioridade, impasse e E/S (objetivos 2 e 3) sem requisito no B | Decidida pela equipe (02/12/2026): não implementar; nenhum requisito do B detalha nem define formato; confirmar com o professor | Não implementar; os campos-gancho do `Model.h` ficam como estão (`design.md` §14) |
 | Q-B2 | Todos os requisitos do A continuam valendo no B? | Aberta | Sim (B é incremental) |
 | Q-B3 | B1.1: "periódicas ou esporádicas" = "aperiódicas ou esporádicas"? | Aberta | Assumir aperiódicas/esporádicas |
 | Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | Prazo relativo no lugar do período; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35) |
@@ -251,6 +251,8 @@ A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`do
 | Q-B6 | Capacidade global consumida em várias CPUs: vale só para o SS (o caso citado) ou também para PS/DS? | **Decidida pela equipe** (02/12/2026) | Vale para PS, DS e SS: o mesmo mecanismo de capacidade global para todos os servidores com capacidade (R7). Justificativa: coerência; o professor descreveu o SS como "uma tarefa" com capacidade global, e PS e DS também são tarefas periódicas com capacidade |
 | Q-B7 | Capacidade fracionária (prof.: "esgota em 2,5 u.t.") com tempo inteiro | Aberta | Num tick, só executam tantas aperiódicas quanto a capacidade restante permite (R8) |
 | Q-B8 | "Limite é 100. Todas as instâncias vão estar especificadas no arquivo": a que se refere? | Aberta | Nada muda no código até confirmar (R11) |
+| Q-B9 | Quando um servidor termina? A4.4 manda a periódica parar após 10 ativações, mas parar o servidor aí pode deixar aperiódica sem atendimento | Aberta | Termina com **≥ 10 ativações e nenhuma aperiódica/esporádica pendente ou futura** que ele possa atender; o BS (sem ativações) quando não há mais nada a atender. Ponto único: `serverCanFinish` em `Simulator.cpp` (D47) |
+| Q-B10 | BS com várias CPUs: quantas aperiódicas ele executa ao mesmo tempo? | Aberta | Uma por CPU que sobrou depois das candidatas (R3 + "cada CPU só pode rodar uma tarefa", R7); o BS não tem capacidade (D42) |
 | — | Qt standalone (pasta com DLLs) | **Respondida (Q9)** | Opção A (D26) |
 | — | Papel do quantum | **Respondida (Q4)** | Ler/guardar; RM/EDF ignoram |
 

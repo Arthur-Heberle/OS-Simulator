@@ -53,9 +53,9 @@
 - [x] Criação e execução de tarefas **esporádicas**. *(Etapa B1, D31/D33; testes B1-4 e `testAperiodicEdits`)*
 
 **B1.1 — Não interferência**
-- [ ] Tarefas aperiódicas e esporádicas não interferem no escalonamento das periódicas. O enunciado diz "periódicas ou esporádicas", mas provavelmente quer dizer "aperiódicas ou esporádicas" (confirmar). *(Parcial: com servidor no arquivo elas esperam na fila de aperiódicas e as periódicas não mudam, testado em B1-5, na invariante 12 e no fuzz B1. Sem servidor, por resposta do professor de 26/11/2026, elas concorrem direto, D35. Falta a execução pelos servidores, Etapa B2.)*
-- [ ] Essas tarefas são executadas por um dos servidores do capítulo "Escalonamento de Tempo-Real". *(Etapa B2)*
-- [ ] O usuário escolhe o servidor. *(o id BSxx/PSxx/DSxx/SSxx já é reconhecido, D37; a política é da Etapa B2)*
+- [x] Tarefas aperiódicas e esporádicas não interferem no escalonamento das periódicas. O enunciado diz "periódicas ou esporádicas", mas provavelmente quer dizer "aperiódicas ou esporádicas" (confirmar, Q-B3). *(Com servidor, elas só executam dentro de um servidor (invariante 12): com BS as periódicas ficam idênticas ao sistema sem aperiódicas (B2-1, fuzz B1 e fuzz B2); com PS/DS/SS a interferência é só a do próprio servidor, que é uma periódica com capacidade C e período T (B2-2 a B2-4). Sem servidor, por resposta do professor de 26/11/2026, elas concorrem direto, D35.)*
+- [x] Essas tarefas são executadas por um dos servidores do capítulo "Escalonamento de Tempo-Real". *(Etapa B2: BS, PS, DS e SS, D39–D47; testes B2-1 a B2-5)*
+- [x] O usuário escolhe o servidor. *(pelo prefixo do id BSxx/PSxx/DSxx/SSxx, D37; política de cada tipo na Etapa B2)*
 
 **B1.2 — Tarefa aperiódica**
 - [x] É indicada no arquivo por `periodo = 0`.
@@ -70,23 +70,23 @@
 - [x] Violação dessa propriedade é reportada ao usuário com o motivo.
 
 ### B2 — Servidores
-- [ ] O usuário indica um ou mais servidores como tarefas periódicas.
-- [ ] O tipo do servidor vem do prefixo do ID:
-  - [ ] `BSxx` — Background Server.
-  - [ ] `PSxx` — Polling Server (o enunciado escreve "Pooling").
-  - [ ] `DSxx` — Deferrable Server.
-  - [ ] `SSxx` — Sporadic Server.
-- [ ] O `xx` (número inteiro) diferencia servidores do mesmo tipo.
-- [ ] O prefixo é reconhecido sem diferenciar maiúsculas e minúsculas (herdado do A3.3.2).
+- [x] O usuário indica um ou mais servidores como tarefas periódicas. *(P13; B2-6 com dois servidores)*
+- [x] O tipo do servidor vem do prefixo do ID:
+  - [x] `BSxx` — Background Server.
+  - [x] `PSxx` — Polling Server (o enunciado escreve "Pooling").
+  - [x] `DSxx` — Deferrable Server.
+  - [x] `SSxx` — Sporadic Server.
+- [x] O `xx` (número inteiro) diferencia servidores do mesmo tipo.
+- [x] O prefixo é reconhecido sem diferenciar maiúsculas e minúsculas (herdado do A3.3.2).
 
 **B2.1 — Campos dos servidores**
-- [ ] Os demais campos da linha mantêm a mesma semântica.
-- [ ] Esses campos definem o comportamento de cada servidor, conforme a seção 2.8 do capítulo "Escalonamento de Tempo-Real".
+- [x] Os demais campos da linha mantêm a mesma semântica.
+- [x] Esses campos definem o comportamento de cada servidor, conforme a seção 2.8 do capítulo "Escalonamento de Tempo-Real". *(`duracao` = capacidade C, `periodo` = T, `prazo` ordena o EDF (R4); o BS ignora os três, com aviso (R3); D42–D45; testes B2-1 a B2-5, B2-7)*
 
 **B2.2 — Fila compartilhada**
-- [ ] Todos os servidores acessam a fila de tarefas aperiódicas/esporádicas prontas.
-- [ ] Cada servidor escolhe uma tarefa conforme a sua política de escalonamento.
-- [ ] A tarefa escolhida sai da fila e fica inacessível para os outros servidores.
+- [x] Todos os servidores acessam a fila de tarefas aperiódicas/esporádicas prontas.
+- [x] Cada servidor escolhe uma tarefa conforme a sua política de escalonamento.
+- [x] A tarefa escolhida sai da fila e fica inacessível para os outros servidores. *(`servedBy`, R5, D41; B2-5, B2-6, invariante 11)*
 
 ### B3 — Teste de escalonabilidade
 O enunciado escreve "escalabilidade".
@@ -110,5 +110,7 @@ O enunciado escreve "escalabilidade".
 
 - [ ] Todos os requisitos do Projeto A continuam valendo no B?
 - [ ] No B1.1, a não interferência é das tarefas "aperiódicas ou esporádicas"?
-- [ ] Os objetivos 2 e 3 do enunciado citam mutex, inversão de prioridade e impasse, mas o B não detalha requisitos para eles. Precisam ser implementados?
+- [ ] Os objetivos 2 e 3 do enunciado citam mutex, inversão de prioridade e impasse, mas o B não detalha requisitos para eles. Precisam ser implementados? **Decidida pela equipe (02/12/2026): não implementar; nenhum requisito do B detalha nem define formato; confirmar com o professor** (Q-B1). Os campos-gancho do `Model.h` ficam.
 - [ ] Os eventos da `lista_eventos` além das ocorrências esporádicas (mutex, E/S, envio/recebimento) entram no B? Em que formato?
+- [ ] Quando um servidor termina? Padrão: depois de ≥ 10 ativações e sem aperiódica/esporádica pendente ou futura (Q-B9, D47).
+- [ ] BS com várias CPUs executa uma aperiódica por CPU livre? (Q-B10, D42)
