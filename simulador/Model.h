@@ -12,12 +12,13 @@
 // copiado por valor no histórico (D16). Alterações neste arquivo são
 // combinadas com a dupla antes.
 //
-// Requisitos: A1.2, A1.3, A2.2, A3.3.5, A4.3, A4.4.
-// Decisões: D1, D3, D5, D6, D7, D12, D14, D21, D24.
+// Requisitos: A1.2, A1.3, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3.
+// Decisões: D1, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37.
 // =============================================================================
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,11 @@ using Tick = long long;
 // Padrão adotado: libera 10 ocorrências e termina quando as 10 concluem (D6).
 constexpr int PERIODIC_ACTIVATION_LIMIT = 10;
 
+// Prazo absoluto de uma ocorrência sem prazo: aperiódica com prazo 0 ou vazio
+// no arquivo (D32). O maior Tick nunca é alcançado pelo relógio, então a
+// perda de prazo (absDeadline <= tick) nunca é registrada para ela.
+inline constexpr Tick NO_DEADLINE = std::numeric_limits<Tick>::max();
+
 // Estados da tarefa (D1). Cada estado corresponde a uma fila com semântica
 // própria (resposta Q3) e tem um desenho próprio no Gantt (D2).
 enum class TaskState {
@@ -45,20 +51,22 @@ enum class TaskState {
     Running,     // executando em uma CPU
     Dormant,     // concluiu a ocorrência do período e espera a próxima ativação
     Suspended,   // impedida de executar: manual no A; mutex/E/S no B (blockReason)
-    Terminated   // concluiu as 10 ocorrências ou foi encerrada pelo usuário
+    Terminated   // concluiu todas as ocorrências (activationLimit) ou foi encerrada pelo usuário
 };
 
-// Tipo de tarefa e de servidor. Só Periodic/None são usados no Projeto A; os
-// demais valores reservam o lugar do Projeto B (design.md §14).
+// Tipo de tarefa e de servidor (design.md §14). O parser escolhe o tipo pelo
+// sinal do período: > 0 periódica, 0 aperiódica [B1.2], < 0 esporádica
+// [B1.3]. Server fica para a Etapa B2; ServerType já é lido do id (D37).
 enum class TaskKind   { Periodic, Aperiodic, Sporadic, Server };
 enum class ServerType { None, BS, PS, DS, SS };
 
-// Uma ocorrência (job) de uma tarefa periódica (D5). Uma ativação que chega
+// Uma ocorrência (job) de uma tarefa (D5): cada período da periódica, a única
+// ativação da aperiódica, cada instante da esporádica. Uma ativação que chega
 // antes de a anterior terminar é enfileirada, não descartada, porque a tarefa
 // que perde o prazo continua executando [A3.3].
 struct Job {
     Tick release = 0;      // instante da ativação
-    Tick absDeadline = 0;  // release + prazo: chave do EDF e critério (2) do desempate [A4.3]
+    Tick absDeadline = 0;  // release + prazo (NO_DEADLINE se sem prazo): chave do EDF e critério (2) [A4.3]
     Tick duration = 0;     // tempo de execução desta ocorrência
     Tick remaining = 0;    // tempo que falta executar
     bool missed = false;   // perda de prazo já registrada (D9: uma vez por ocorrência)
@@ -72,14 +80,27 @@ struct Task {
     std::string color = "FFFFFF";  // cor RGB hexadecimal, em maiúsculas (ex.: "F0E0D0")
     Tick arrival = 0;              // instante de ingresso (primeira ativação)
     Tick duration = 0;             // tempo de execução de cada ocorrência
-    Tick period = 0;               // > 0 periódica; 0 aperiódica (guardado no TCB, B1.2)
-    Tick deadline = 0;             // prazo relativo à ativação; vazio ou 0 no arquivo = período (D8)
-    // PERGUNTA EM ABERTO Q-A9: quais eventos (mutex, E/S) o Projeto A deve simular?
-    // Padrão adotado: só guardar o texto, sem simular (A3.3.5 diz que é do B) (D30).
+    // Período como veio do arquivo: > 0 periódica; 0 aperiódica [B1.2]; < 0
+    // esporádica, com |period| = intervalo mínimo entre ocorrências [B1.3].
+    // O valor é guardado sem mudar o sinal, para o TCB mostrar o que o
+    // arquivo disse e "Salvar configuração" escrever o mesmo texto.
+    Tick period = 0;
+    // Prazo relativo à ativação. Vazio ou 0 no arquivo: periódica = período
+    // (D8); esporádica = |período| (D33); aperiódica = 0, que quer dizer "sem
+    // prazo" (D32).
+    Tick deadline = 0;
+    // PERGUNTA EM ABERTO Q-B1: quais eventos (mutex, E/S) a lista_eventos pode
+    // ter além dos instantes da esporádica? Padrão adotado: guardar o texto e
+    // só interpretar os instantes da esporádica (D30, D31).
     std::string rawEvents;         // lista_eventos sem interpretação
-    TaskKind kind = TaskKind::Periodic;     // no A só Periodic é simulada (A4.4, D7)
-    ServerType server = ServerType::None;   // no A o prefixo do id não é interpretado (Q12)
-    bool ignored = false;          // carregada mas não simulada (aperiódica no A, D7)
+    // Instantes de liberação da esporádica [B1.3], relativos ao ingresso, em
+    // ordem crescente e já validados pelo parser (intervalo mínimo, D31).
+    // Vetor sem limite de tamanho, porque pode haver inúmeros eventos [A3.3.5].
+    // Vazio nas periódicas e aperiódicas.
+    std::vector<Tick> sporadicOffsets;
+    TaskKind kind = TaskKind::Periodic;     // definido pelo sinal do período
+    ServerType server = ServerType::None;   // pelo prefixo do id (D37); a política do servidor é da Etapa B2
+    bool ignored = false;          // carregada mas não simulada (esporádica sem instantes, D31)
     std::string ignoredReason;     // motivo mostrado ao usuário
 
     // Estado dinâmico
@@ -87,8 +108,8 @@ struct Task {
     int cpu = -1;                  // CPU onde executa (índice em cpus); -1 = nenhuma
     int lastCpu = -1;              // última CPU usada: afinidade e migração (D10)
     std::vector<Job> jobs;         // ocorrências pendentes; a da frente é a corrente (D5)
-    Tick nextRelease = 0;          // próxima ativação; começa em 'arrival'
-    int released = 0;              // ocorrências já ativadas (até PERIODIC_ACTIVATION_LIMIT)
+    Tick nextRelease = 0;          // próxima ativação; começa em 'arrival' (esporádica: arrival + 1º instante)
+    int released = 0;              // ocorrências já ativadas (até activationLimit)
     int completed = 0;             // ocorrências já concluídas
 
     // Estatísticas exibidas ao usuário [A1.5.1]
@@ -107,9 +128,79 @@ inline const Job* currentJob(const Task& t) {
     return t.jobs.empty() ? nullptr : &t.jobs.front();
 }
 
-// Tarefa que disputa CPU neste instante: pronta ou executando, e simulada no A.
-inline bool isCandidate(const Task& t) {
-    return !t.ignored && (t.state == TaskState::Ready || t.state == TaskState::Running);
+// Aperiódica ou esporádica [B1.2, B1.3]. Onde ela espera depende de haver
+// servidor no sistema (usesAperiodicQueue, D34).
+inline bool isAperiodicKind(const Task& t) {
+    return t.kind == TaskKind::Aperiodic || t.kind == TaskKind::Sporadic;
+}
+
+// Quantas ocorrências a tarefa libera ao todo; depois da última concluída ela
+// termina. Periódica: 10 [A4.4] (D6). Aperiódica: 1, no ingresso [B1.2].
+// Esporádica: uma por instante de lista_eventos [B1.3].
+inline int activationLimit(const Task& t) {
+    switch (t.kind) {
+        case TaskKind::Aperiodic: return 1;
+        case TaskKind::Sporadic:  return static_cast<int>(t.sporadicOffsets.size());
+        default:                  return PERIODIC_ACTIVATION_LIMIT;
+    }
+}
+
+// Instante da primeira ativação: o ingresso, ou ingresso + 1º instante da
+// lista na esporádica [B1.3] ("criada em 10, instante 5 => pronta em 15").
+inline Tick firstRelease(const Task& t) {
+    if (t.kind == TaskKind::Sporadic && !t.sporadicOffsets.empty()) {
+        return t.arrival + t.sporadicOffsets.front();
+    }
+    return t.arrival;
+}
+
+// Tipo de servidor indicado pelo id [B2]: "BS", "PS", "DS" ou "SS" seguido de
+// um número inteiro ("xx"), sem diferenciar maiúsculas [A3.3.2]. Qualquer
+// outro id devolve None. O parser só aplica isto a tarefas periódicas, porque
+// o B2 define os servidores como tarefas periódicas (D37).
+inline ServerType serverTypeFromId(const std::string& id) {
+    if (id.size() < 3) return ServerType::None;
+    for (std::size_t i = 2; i < id.size(); ++i) {
+        if (id[i] < '0' || id[i] > '9') return ServerType::None;
+    }
+    auto upper = [](char c) { return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c; };
+    const std::string prefix{upper(id[0]), upper(id[1])};
+    if (prefix == "BS") return ServerType::BS;
+    if (prefix == "PS") return ServerType::PS;
+    if (prefix == "DS") return ServerType::DS;
+    if (prefix == "SS") return ServerType::SS;
+    return ServerType::None;
+}
+
+// Há algum servidor (BSxx/PSxx/DSxx/SSxx) simulado no sistema? Decide para
+// onde vão as aperiódicas/esporádicas liberadas (D34, D35):
+//  - sem servidor: resposta do professor no canal da turma (26/11/2026), "Se
+//    não tiver nenhum servidor, as tarefas aperiódicas concorrem com as
+//    periódicas diretamente": entram na fila de prontos comum e disputam CPU
+//    pelo escalonador (RM/EDF);
+//  - com servidor: entram na fila de aperiódicas, que só os servidores
+//    atendem [B1.1, B2.2]. A política dos servidores é da Etapa B2; até lá
+//    elas esperam nessa fila sem executar.
+// Recebe o vetor inteiro porque o sistema muda durante a simulação (AddTask).
+inline bool hasServer(const std::vector<Task>& tasks) {
+    for (const Task& t : tasks) {
+        if (!t.ignored && t.server != ServerType::None) return true;
+    }
+    return false;
+}
+
+// A tarefa espera na fila de aperiódicas (e não na fila de prontos)?
+// 'serverPresent' = hasServer(tasks), calculado uma vez por quem chama.
+inline bool usesAperiodicQueue(const Task& t, bool serverPresent) {
+    return serverPresent && isAperiodicKind(t);
+}
+
+// Tarefa que disputa CPU pelo escalonador (RM, EDF, ...): pronta ou
+// executando, simulada e fora da fila de aperiódicas. Sem servidor, a
+// aperiódica/esporádica também disputa (resposta do professor, 26/11/2026).
+inline bool isCandidate(const Task& t, bool serverPresent) {
+    return !t.ignored && !usesAperiodicQueue(t, serverPresent) &&
+           (t.state == TaskState::Ready || t.state == TaskState::Running);
 }
 
 // Ordem natural de ids, usada no eixo Y do Gantt [A2.5] e nas tabelas (D4).
@@ -223,7 +314,17 @@ struct SystemSnapshot {
     int quantum = 2;                        // RM e EDF não usam (Q4, D13)
     uint64_t seed = 1;                      // semente do sorteio sem estado (D14)
     std::vector<Task> tasks;                // índices estáveis: tarefas nunca são apagadas
-    std::vector<int> readyQueue;            // fila global de prontos (índices em tasks) [A1.2]
+    // Fila global de prontos (índices em tasks) [A1.2]: periódicas e, sem
+    // servidor no sistema, também aperiódicas/esporádicas (D35).
+    std::vector<int> readyQueue;
+    // Fila global de aperiódicas e esporádicas prontas (índices em tasks),
+    // usada só quando há servidor: separada da readyQueue para não interferir
+    // nas periódicas [B1.1] (design.md §14, D34). Ordem: prazo absoluto (EDF)
+    // e, em empate, ativação (FIFO) e índice; as sem prazo (NO_DEADLINE) ficam
+    // no fim, em FIFO. GANCHO DA ETAPA B2: os servidores tiram tarefas daqui;
+    // a tarefa retirada sai da fila e fica inacessível aos outros servidores
+    // [B2.2]. No B1 nenhum servidor a consome ainda.
+    std::vector<int> aperiodicQueue;
     std::vector<CPU> cpus;                  // uma por CPU; o tamanho muda com a edição [A3.1]
     std::vector<Occurrence> occurrences;    // eventos deste instante
 };
@@ -268,7 +369,7 @@ enum class EditKind {
     Resume,        // Suspended -> Ready (com ocorrência pendente) ou Dormant
     ForceFinish,   // encerra a tarefa agora (Terminated)
     Remove,        // retira a tarefa da simulação (Terminated; o índice continua)
-    ActivateNow,   // Dormant: cria a próxima ocorrência neste instante
+    ActivateNow,   // Dormant periódica: cria a próxima ocorrência neste instante
     // Características da tarefa (valem para as próximas ocorrências)
     SetArrival,    // só antes do ingresso; novo valor >= instante atual
     SetDuration,
