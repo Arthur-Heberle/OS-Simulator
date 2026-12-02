@@ -8,8 +8,15 @@
 // Simulator guarda o histórico de snapshots e o cursor; como cada instante é
 // uma cópia completa, retroceder é mover o cursor (D16, D21).
 //
-// Requisitos: A1.1, A1.2, A1.4, A1.5, A3.3 (perda de prazo), A4.3, A4.4.
-// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28.
+// Projeto B (Etapa B1): aperiódicas e esporádicas são liberadas como as
+// periódicas (ocorrência + Arrival). Sem servidor no sistema, disputam CPU
+// direto com as periódicas pelo escalonador (resposta do professor, 26/11/2026);
+// com servidor, esperam na fila de aperiódicas [B1.1], que os servidores da
+// Etapa B2 vão atender.
+//
+// Requisitos: A1.1, A1.2, A1.4, A1.5, A3.3 (perda de prazo), A4.3, A4.4,
+// B1.1, B1.2, B1.3.
+// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28, D32–D38.
 // =============================================================================
 #pragma once
 #include <cstddef>
@@ -36,9 +43,11 @@ SystemSnapshot makeNext(const SystemSnapshot& prev);
 // Fim da simulação: toda tarefa simulada (não ignorada) está Terminated (D6).
 bool finished(const SystemSnapshot& s);
 
-// Nada mais muda sem edição do usuário: toda tarefa simulada está terminada
-// ou suspensa, com as 10 ativações feitas e sem prazo futuro a registrar. Uma
-// tarefa suspensa não termina sozinha, então runToEnd para aqui com aviso.
+// Nada mais muda sem edição do usuário: toda tarefa simulada está terminada,
+// suspensa ou (com servidor no sistema) esperando na fila de aperiódicas,
+// com todas as ativações feitas (activationLimit) e sem prazo futuro a
+// registrar. Nenhuma delas termina sozinha (no B1 nenhum servidor atende a
+// fila de aperiódicas, D38), então runToEnd para aqui com aviso.
 bool stalled(const SystemSnapshot& s);
 
 // As duas metades de um instante (design.md §6). A edição manual é aplicada
@@ -58,7 +67,8 @@ void checkDeadlines    (SystemSnapshot& s);  // 4. perdas de prazo
 //    recebe as escolhidas por sorteio (ícone no Gantt).
 std::vector<int> chooseTasks(const SystemSnapshot& s, const PriorityGroups& groups,
                              std::vector<int>& drawn);
-// 6. despacho: preempção, afinidade de CPU, CPU ligada/desligada, fila de prontos.
+// 6. despacho: preempção, afinidade de CPU, CPU ligada/desligada, filas de
+//    prontos e de aperiódicas.
 void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vector<int>& drawn);
 
 // Valida 'edit' contra 's' (já depois de beginInstant) e, se aceita, aplica e

@@ -1,14 +1,28 @@
 // =============================================================================
 // Scheduler.cpp — RM, EDF, critérios de desempate [A4.3], registro de
 // algoritmos [A4.2] e hash do sorteio (D14). Contrato em Scheduler.h.
+// Etapa B1: chave RM da aperiódica/esporádica sem servidor (Q-B4, D35).
 // =============================================================================
 #include "Scheduler.h"
 #include <algorithm>
 #include <cctype>
 #include <map>
 
-static Tick rmKey (const Task& t) { return t.period; }                     // RM: prioridade fixa
-static Tick edfKey(const Task& t) { return t.jobs.front().absDeadline; }   // EDF: prazo absoluto da ocorrência corrente
+// RM: prioridade fixa, menor período primeiro. Sem servidor, aperiódicas e
+// esporádicas disputam CPU direto com as periódicas (resposta do professor no
+// canal da turma, 26/11/2026), mas a aperiódica não tem período (0) e o da
+// esporádica é negativo.
+// PERGUNTA EM ABERTO Q-B4: que prioridade RM dar a uma aperiódica/esporádica?
+// Padrão adotado (D35): o prazo relativo faz o papel do período na ordenação
+// (na esporádica, por padrão, |periodo|, D33); sem prazo (0, D32) ela fica com
+// a menor prioridade possível (NO_DEADLINE). Único ponto de decisão.
+static Tick rmKey(const Task& t) {
+    if (!isAperiodicKind(t)) return t.period;
+    return t.deadline > 0 ? t.deadline : NO_DEADLINE;
+}
+// EDF: prazo absoluto da ocorrência corrente. Vale também para a aperiódica
+// (NO_DEADLINE se sem prazo: fica atrás de todas) e para a esporádica.
+static Tick edfKey(const Task& t) { return t.jobs.front().absDeadline; }
 
 // Compara duas candidatas pela chave do algoritmo e depois pelos critérios de
 // desempate do A4.3, nessa ordem. Devolve -1 se 'a' vem antes, 1 se 'b' vem
@@ -38,11 +52,13 @@ static int compareTasks(const Task& a, const Task& b, KeyFn key) {
 }
 
 // Índices das tarefas que disputam CPU (isCandidate: prontas ou executando,
-// não ignoradas).
+// não ignoradas, fora da fila de aperiódicas). hasServer é calculado uma vez,
+// e não por tarefa, para o passo continuar linear no nº de tarefas.
 static std::vector<int> candidates(const SystemSnapshot& s) {
     std::vector<int> result;
+    const bool serverPresent = hasServer(s.tasks);
     for (int i = 0; i < static_cast<int>(s.tasks.size()); i++) {
-        if (isCandidate(s.tasks[i]))
+        if (isCandidate(s.tasks[i], serverPresent))
             result.push_back(i);
     }
     return result;
