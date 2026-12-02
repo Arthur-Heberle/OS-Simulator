@@ -99,10 +99,10 @@ O enunciado escreve "escalabilidade".
 - [ ] Uma tarefa recusada pelo teste é reportada ao usuário com o motivo.
 
 ### B4 — Visualização
-- [ ] O Gantt mostra claramente quando um servidor está executando.
-- [ ] O Gantt mostra claramente quando uma tarefa aperiódica/esporádica está executando.
-- [ ] Usa um elemento visual distinto, como preenchimento não sólido ou borda de espessura/padrão diferente (sugestão do enunciado).
-- [ ] A legenda inclui esses novos elementos (herdado do RG3).
+- [x] O Gantt mostra claramente quando um servidor está executando. *(hachura "\" na cor do servidor, sem rótulo de CPU, D59; `testGanttCells`; conferido no PNG/SVG exportado)*
+- [x] O Gantt mostra claramente quando uma tarefa aperiódica/esporádica está executando. *(cor sólida + borda tracejada grossa preta e branca + `CPUk`, com ou sem servidor, D60; no painel de CPUs, "A1 (servidor)" quando cabe, D62)*
+- [x] Usa um elemento visual distinto, como preenchimento não sólido ou borda de espessura/padrão diferente (sugestão do enunciado). *(as duas sugestões: preenchimento hachurado no servidor, borda tracejada grossa na aperiódica; distintos do pontilhado preto da suspensa e da hachura cinza da CPU desligada, D59–D61)*
+- [x] A legenda inclui esses novos elementos (herdado do RG3). *(duas entradas novas, sempre presentes, na tela, no PNG e no SVG, D64)*
 
 ---
 
