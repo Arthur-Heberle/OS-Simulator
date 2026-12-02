@@ -720,7 +720,11 @@ void MainWindow::refreshState() {
         const double total = std::max<double>(1.0, static_cast<double>(cpu.ticksBusy + cpu.ticksOff));
         html += QStringLiteral("<b>CPU%1</b>: %2 &nbsp; ocupada %3, desligada %4 tick(s) (%5%)")
                     .arg(c + 1)
-                    .arg(cpu.taskIndex >= 0 ? QStringLiteral("executando <b>%1</b>").arg(qs(s.tasks[cpu.taskIndex].id).toHtmlEscaped())
+                    .arg(cpu.taskIndex >= 0 ? QStringLiteral("executando <b>%1</b>%2").arg(qs(s.tasks[cpu.taskIndex].id).toHtmlEscaped(),
+                                                  // aperiódica atendida por servidor (B2, D39)
+                                                  s.tasks[cpu.taskIndex].servedBy >= 0
+                                                      ? QStringLiteral(" (servidor %1)").arg(qs(s.tasks[s.tasks[cpu.taskIndex].servedBy].id).toHtmlEscaped())
+                                                      : QString())
                                             : QStringLiteral("<span style='color:#808080'>desligada</span>"))
                     .arg(cpu.ticksBusy).arg(cpu.ticksOff).arg(100.0 * cpu.ticksOff / total, 0, 'f', 1);
         if (!intervals.isEmpty()) html += QStringLiteral("<br>&nbsp;&nbsp;desligada em: ") + list;
@@ -818,16 +822,28 @@ void MainWindow::refreshTable() {
         const Task& t = s.tasks[tableTasks_[r]];
         const Job* job = currentJob(t);
         auto dash = [](Tick v) { return v < 0 ? QStringLiteral("—") : QString::number(v); };
+        // Etapa B2 (D39), sem coluna nova: no servidor PS/DS/SS, "Restante" mostra
+        // a capacidade restante (serverBudget); na aperiódica presa a um servidor,
+        // "Observação" diz qual (B2.2). origem: Task::serverBudget e Task::servedBy.
+        QString remaining = job ? QString::number(job->remaining) : QStringLiteral("—");
+        if (isServer(t)) {
+            remaining = usesBudget(t) ? QStringLiteral("capacidade %1 de %2").arg(t.serverBudget).arg(t.duration)
+                                      : QStringLiteral("sem capacidade (BS)");
+        }
+        QString observation = t.ignored ? qs(t.ignoredReason) : qs(t.blockReason);
+        if (t.servedBy >= 0) observation = QStringLiteral("atendida pelo servidor %1").arg(qs(s.tasks[t.servedBy].id));
         const QStringList cells = {
             qs(t.id), t.ignored ? QStringLiteral("Ignorada") : stateName(t.state), t.cpu >= 0 ? QStringLiteral("CPU%1").arg(t.cpu + 1) : QStringLiteral("—"),
             qs(t.color), QString::number(t.arrival), QString::number(t.duration), QString::number(t.period),
-            QString::number(t.deadline), job ? QString::number(job->remaining) : QStringLiteral("—"),
+            QString::number(t.deadline), remaining,
             job ? deadlineText(*job) + (job->missed ? QStringLiteral(" (perdido)") : QString()) : QStringLiteral("—"),
             QStringLiteral("%1 / %2").arg(t.released).arg(t.completed),
-            t.released < activationLimit(t) && t.state != TaskState::Terminated ? QString::number(t.nextRelease) : QStringLiteral("—"),
+            // O PS/DS/SS ativa além da 10ª enquanto houver aperiódica para ele (D47); o BS não tem ativações.
+            (t.released < activationLimit(t) || usesBudget(t)) && t.server != ServerType::BS &&
+                    t.state != TaskState::Terminated ? QString::number(t.nextRelease) : QStringLiteral("—"),
             QString::number(t.deadlineMisses), QString::number(t.preemptions), QString::number(t.migrations),
             QString::number(t.runTicks), QString::number(t.waitTicks), dash(t.firstStart), dash(t.finishTime),
-            qs(t.rawEvents), t.ignored ? qs(t.ignoredReason) : qs(t.blockReason)};
+            qs(t.rawEvents), observation};
         for (int c = 0; c < cells.size(); ++c) {
             QTableWidgetItem* item = table_->item(r, c);
             if (item == nullptr) {
@@ -859,8 +875,13 @@ void MainWindow::refreshDetail() {
     // [TELA 1 / E1.8] Detalhe da tarefa selecionada (A1.5.1). origem: TCB em history[cursor].
     const Task& t = sim_.current().tasks[index];
     QString html = QStringLiteral("<b>Tarefa %1</b> — %2").arg(qs(t.id).toHtmlEscaped(), stateName(t.state));
-    if (t.state == TaskState::Running) html += QStringLiteral(" na CPU%1").arg(t.cpu + 1);
-    if (const Job* job = currentJob(t)) {
+    if (t.state == TaskState::Running) {
+        html += t.cpu >= 0 ? QStringLiteral(" na CPU%1").arg(t.cpu + 1) : QStringLiteral(" (servidor executando aperiódicas)");
+    }
+    // Etapa B2 (D39): capacidade do servidor e servidor da aperiódica [A1.5.1].
+    if (usesBudget(t)) html += QStringLiteral("<br>Capacidade restante: %1 de %2").arg(t.serverBudget).arg(t.duration);
+    if (t.servedBy >= 0) html += QStringLiteral("<br>Atendida pelo servidor %1").arg(qs(sim_.current().tasks[t.servedBy].id).toHtmlEscaped());
+    if (const Job* job = currentJob(t); job && !isServer(t)) {
         html += QStringLiteral("<br>Ocorrência atual (nº %1): restam %2 de %3; prazo absoluto %4%5")
                     .arg(t.completed + 1).arg(job->remaining).arg(job->duration).arg(deadlineText(*job))
                     .arg(job->missed ? QStringLiteral(" <span style='color:#c00000'>(perdido)</span>") : QString());
