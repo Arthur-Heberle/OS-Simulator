@@ -49,25 +49,25 @@
 ## Projeto B
 
 ### B1 — Novos tipos de tarefa
-- [ ] Criação e execução de tarefas **aperiódicas**.
-- [ ] Criação e execução de tarefas **esporádicas**.
+- [x] Criação e execução de tarefas **aperiódicas**. *(Etapa B1: arquivo e `AddTask`; sem servidor executam disputando a CPU, D35; testes B1-1 a B1-3, B1-6)*
+- [x] Criação e execução de tarefas **esporádicas**. *(Etapa B1, D31/D33; testes B1-4 e `testAperiodicEdits`)*
 
 **B1.1 — Não interferência**
-- [ ] Tarefas aperiódicas e esporádicas não interferem no escalonamento das periódicas. O enunciado diz "periódicas ou esporádicas", mas provavelmente quer dizer "aperiódicas ou esporádicas" (confirmar).
-- [ ] Essas tarefas são executadas por um dos servidores do capítulo "Escalonamento de Tempo-Real".
-- [ ] O usuário escolhe o servidor.
+- [ ] Tarefas aperiódicas e esporádicas não interferem no escalonamento das periódicas. O enunciado diz "periódicas ou esporádicas", mas provavelmente quer dizer "aperiódicas ou esporádicas" (confirmar). *(Parcial: com servidor no arquivo elas esperam na fila de aperiódicas e as periódicas não mudam, testado em B1-5, na invariante 12 e no fuzz B1. Sem servidor, por resposta do professor de 26/11/2026, elas concorrem direto, D35. Falta a execução pelos servidores, Etapa B2.)*
+- [ ] Essas tarefas são executadas por um dos servidores do capítulo "Escalonamento de Tempo-Real". *(Etapa B2)*
+- [ ] O usuário escolhe o servidor. *(o id BSxx/PSxx/DSxx/SSxx já é reconhecido, D37; a política é da Etapa B2)*
 
 **B1.2 — Tarefa aperiódica**
-- [ ] É indicada no arquivo por `periodo = 0`.
-- [ ] O valor fica guardado na TCB da tarefa (o enunciado escreve "TCP").
+- [x] É indicada no arquivo por `periodo = 0`.
+- [x] O valor fica guardado na TCB da tarefa (o enunciado escreve "TCP").
 
 **B1.3 — Tarefa esporádica**
-- [ ] É indicada no arquivo por `periodo < 0`.
-- [ ] O valor absoluto de `periodo` é o tempo mínimo entre duas ocorrências consecutivas.
-- [ ] As ocorrências são lidas de `lista_eventos` no formato `instante01,instante02,...`.
-- [ ] Cada instante é relativo à criação da tarefa (ex.: criada em 10, o instante 0 fica pronto em 10 e o 5 fica pronto em 15).
-- [ ] Ao ler a linha, o simulador verifica a propriedade de tempo mínimo entre execuções consecutivas.
-- [ ] Violação dessa propriedade é reportada ao usuário com o motivo.
+- [x] É indicada no arquivo por `periodo < 0`.
+- [x] O valor absoluto de `periodo` é o tempo mínimo entre duas ocorrências consecutivas.
+- [x] As ocorrências são lidas de `lista_eventos` no formato `instante01,instante02,...`.
+- [x] Cada instante é relativo à criação da tarefa (ex.: criada em 10, o instante 0 fica pronto em 10 e o 5 fica pronto em 15).
+- [x] Ao ler a linha, o simulador verifica a propriedade de tempo mínimo entre execuções consecutivas.
+- [x] Violação dessa propriedade é reportada ao usuário com o motivo.
 
 ### B2 — Servidores
 - [ ] O usuário indica um ou mais servidores como tarefas periódicas.

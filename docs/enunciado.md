@@ -235,6 +235,7 @@ Prof.: "Isso, tudo tem que estar empacotado"
 | Q-B1 | Mutex, inversão de prioridade, impasse (objetivos 2 e 3) sem requisito no B | Aberta | Ganchos no modelo; decidir no B |
 | Q-B2 | Todos os requisitos do A continuam valendo no B? | Aberta | Sim (B é incremental) |
 | Q-B3 | B1.1: "periódicas ou esporádicas" = "aperiódicas ou esporádicas"? | Aberta | Assumir aperiódicas/esporádicas |
+| Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | Prazo relativo no lugar do período; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35) |
 | — | Qt standalone (pasta com DLLs) | **Respondida (Q9)** | Opção A (D26) |
 | — | Papel do quantum | **Respondida (Q4)** | Ler/guardar; RM/EDF ignoram |
 
