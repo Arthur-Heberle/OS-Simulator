@@ -87,6 +87,12 @@ QString idList(const SystemSnapshot& s, std::vector<int> indices) {
     return ids.join(QStringLiteral(", "));
 }
 
+// Prazo absoluto da ocorrência para exibir: "sem prazo" na aperiódica sem
+// prazo (NO_DEADLINE, D32), em vez do maior número de 64 bits.
+QString deadlineText(const Job& job) {
+    return job.absDeadline == NO_DEADLINE ? QStringLiteral("sem prazo") : QString::number(job.absDeadline);
+}
+
 }  // namespace
 
 // -----------------------------------------------------------------------------
@@ -524,7 +530,7 @@ void MainWindow::taskAction(EditKind kind) {
     applyEdits({edit}, what);
 }
 
-// Tela 3: edita os parâmetros da tarefa selecionada. Tarefa ignorada no Projeto A
+// Tela 3: edita os parâmetros da tarefa selecionada. Tarefa ignorada (D31)
 // não é editável, e o motivo é informado.
 void MainWindow::editTaskDialog() {
     const int index = selectedTask();
@@ -533,7 +539,7 @@ void MainWindow::editTaskDialog() {
     const Task& task = sim_.current().tasks[index];
     if (task.ignored) {
         showMessage(true, QStringLiteral("Edição não permitida"),
-                    QStringLiteral("A tarefa %1 não é simulada no Projeto A (%2).").arg(qs(task.id), qs(task.ignoredReason)));
+                    QStringLiteral("A tarefa %1 não é simulada (%2).").arg(qs(task.id), qs(task.ignoredReason)));
         return;
     }
     dialogs::EditTaskDialog dialog(task, index, sim_.current().tick, this);
@@ -740,12 +746,14 @@ void MainWindow::refreshState() {
         std::sort(v.begin(), v.end(), [&s](int a, int b) { return naturalIdLess(s.tasks[a].id, s.tasks[b].id); });
     };
     for (auto* v : {&running, &dormant, &suspended, &notArrived, &terminated, &ignored}) byId(*v);
-    html += QStringLiteral("<p><b>Fila de prontos (global, em ordem):</b> %1<br><b>Executando:</b> %2<br>"
+    // origem da fila de aperiódicas: SystemSnapshot::aperiodicQueue (B1.1, D34).
+    html += QStringLiteral("<p><b>Fila de prontos (global, em ordem):</b> %1<br>"
+                           "<b>Fila de aperiódicas/esporádicas (em ordem):</b> %7<br><b>Executando:</b> %2<br>"
                            "<b>Dormentes</b> (esperando a próxima ativação): %3<br><b>Suspensas:</b> %4<br>"
                            "<b>Ainda não chegaram:</b> %5<br><b>Terminadas:</b> %6")
                 .arg(idList(s, s.readyQueue), idList(s, running), idList(s, dormant), idList(s, suspended),
-                     idList(s, notArrived), idList(s, terminated));
-    if (!ignored.empty()) html += QStringLiteral("<br><b>Ignoradas</b> (fora do Projeto A): %1").arg(idList(s, ignored));
+                     idList(s, notArrived), idList(s, terminated), idList(s, s.aperiodicQueue));
+    if (!ignored.empty()) html += QStringLiteral("<br><b>Ignoradas</b> (não simuladas): %1").arg(idList(s, ignored));
     html += QStringLiteral("</p>");
 
     // [TELA 1 / E1.6d] Utilização (informativa, design.md §6). origem: duração/período das tarefas simuladas.
@@ -814,9 +822,9 @@ void MainWindow::refreshTable() {
             qs(t.id), t.ignored ? QStringLiteral("Ignorada") : stateName(t.state), t.cpu >= 0 ? QStringLiteral("CPU%1").arg(t.cpu + 1) : QStringLiteral("—"),
             qs(t.color), QString::number(t.arrival), QString::number(t.duration), QString::number(t.period),
             QString::number(t.deadline), job ? QString::number(job->remaining) : QStringLiteral("—"),
-            job ? QString::number(job->absDeadline) + (job->missed ? QStringLiteral(" (perdido)") : QString()) : QStringLiteral("—"),
+            job ? deadlineText(*job) + (job->missed ? QStringLiteral(" (perdido)") : QString()) : QStringLiteral("—"),
             QStringLiteral("%1 / %2").arg(t.released).arg(t.completed),
-            t.released < PERIODIC_ACTIVATION_LIMIT && t.state != TaskState::Terminated ? QString::number(t.nextRelease) : QStringLiteral("—"),
+            t.released < activationLimit(t) && t.state != TaskState::Terminated ? QString::number(t.nextRelease) : QStringLiteral("—"),
             QString::number(t.deadlineMisses), QString::number(t.preemptions), QString::number(t.migrations),
             QString::number(t.runTicks), QString::number(t.waitTicks), dash(t.firstStart), dash(t.finishTime),
             qs(t.rawEvents), t.ignored ? qs(t.ignoredReason) : qs(t.blockReason)};
@@ -831,7 +839,7 @@ void MainWindow::refreshTable() {
                 columnChars_[c] = static_cast<int>(cells[c].size());
                 resize = true;
             }
-            if (t.ignored) item->setForeground(Qt::gray);  // fora do Projeto A (D7)
+            if (t.ignored) item->setForeground(Qt::gray);  // não simulada (D31)
         }
         const QColor color(QStringLiteral("#") + qs(t.color));
         table_->item(r, 3)->setBackground(color);
@@ -854,14 +862,14 @@ void MainWindow::refreshDetail() {
     if (t.state == TaskState::Running) html += QStringLiteral(" na CPU%1").arg(t.cpu + 1);
     if (const Job* job = currentJob(t)) {
         html += QStringLiteral("<br>Ocorrência atual (nº %1): restam %2 de %3; prazo absoluto %4%5")
-                    .arg(t.completed + 1).arg(job->remaining).arg(job->duration).arg(job->absDeadline)
+                    .arg(t.completed + 1).arg(job->remaining).arg(job->duration).arg(deadlineText(*job))
                     .arg(job->missed ? QStringLiteral(" <span style='color:#c00000'>(perdido)</span>") : QString());
         if (t.jobs.size() > 1) html += QStringLiteral("<br>%1 ocorrência(s) enfileirada(s) depois desta").arg(t.jobs.size() - 1);
     }
     if (t.state == TaskState::Running) {
         html += QStringLiteral("<br><i>\"Executando\" é decidido pelo escalonador: para tirar a tarefa da CPU, use Suspender.</i>");
     }
-    if (t.ignored) html += QStringLiteral("<br><i>Não simulada no Projeto A: %1</i>").arg(qs(t.ignoredReason));
+    if (t.ignored) html += QStringLiteral("<br><i>Não simulada: %1</i>").arg(qs(t.ignoredReason));
     detail_->setText(html);
 }
 
@@ -887,7 +895,7 @@ void MainWindow::refreshActions() {
     if (suspendBtn_) {
         suspendBtn_->setEnabled(simulated && (st == TaskState::Ready || st == TaskState::Running || st == TaskState::Dormant));
         resumeBtn_->setEnabled(simulated && st == TaskState::Suspended);
-        activateBtn_->setEnabled(simulated && st == TaskState::Dormant);
+        activateBtn_->setEnabled(simulated && st == TaskState::Dormant && !isAperiodicKind(*t));  // D36
         finishBtn_->setEnabled(simulated && st != TaskState::Terminated);
         removeBtn_->setEnabled(simulated && st != TaskState::Terminated);
         editBtn_->setEnabled(simulated);

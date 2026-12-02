@@ -703,11 +703,15 @@ QString GanttRenderer::describe(const std::vector<SystemSnapshot>& history, std:
         QString text = QStringLiteral("Tarefa %1 — instante %2\nEstado: %3").arg(qs(t.id)).arg(k).arg(state);
         if (const Job* job = currentJob(t)) {
             text += QStringLiteral("\nOcorrência %1: restam %2 de %3; prazo absoluto %4%5")
-                        .arg(t.completed + 1).arg(job->remaining).arg(job->duration).arg(job->absDeadline)
+                        .arg(t.completed + 1).arg(job->remaining).arg(job->duration)
+                        // aperiódica sem prazo (D32): texto em vez do maior número de 64 bits
+                        .arg(job->absDeadline == NO_DEADLINE ? QStringLiteral("— (sem prazo)")
+                                                             : QString::number(job->absDeadline))
                         .arg(job->missed ? QStringLiteral(" (perdido)") : QString());
         }
+        // Total de ocorrências do tipo: 10 na periódica, 1 na aperiódica, nº de instantes na esporádica.
         text += QStringLiteral("\nOcorrências concluídas: %1 de %2; perdas de prazo: %3")
-                    .arg(t.completed).arg(PERIODIC_ACTIVATION_LIMIT).arg(t.deadlineMisses);
+                    .arg(t.completed).arg(activationLimit(t)).arg(t.deadlineMisses);
         QStringList events;
         for (const Occurrence& o : s.occurrences) {
             if (o.taskIndex == i && o.type != OccurrenceType::Dispatch) {

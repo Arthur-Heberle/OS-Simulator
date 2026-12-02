@@ -114,10 +114,17 @@ public:
                                               QStringLiteral("Situação")});
             for (int r = 0; r < table->rowCount(); ++r) {
                 const Task& t = result.config.tasks[static_cast<std::size_t>(r)];
+                // Tipo pelo sinal do período [B1.2, B1.3]; origem: Task::kind e Task::sporadicOffsets.
+                QString situation = QStringLiteral("simulada (periódica)");
+                if (t.ignored) {
+                    situation = QStringLiteral("ignorada: ") + qs(t.ignoredReason);
+                } else if (t.kind == TaskKind::Aperiodic) {
+                    situation = QStringLiteral("simulada (aperiódica)");
+                } else if (t.kind == TaskKind::Sporadic) {
+                    situation = QStringLiteral("simulada (esporádica, %1 ocorrência(s))").arg(t.sporadicOffsets.size());
+                }
                 const QStringList cells = {qs(t.id), qs(t.color), QString::number(t.arrival), QString::number(t.duration),
-                                           QString::number(t.period), QString::number(t.deadline),
-                                           t.ignored ? QStringLiteral("ignorada: ") + qs(t.ignoredReason)
-                                                     : QStringLiteral("simulada (periódica)")};
+                                           QString::number(t.period), QString::number(t.deadline), situation};
                 for (int c = 0; c < cells.size(); ++c) table->setItem(r, c, new QTableWidgetItem(cells[c]));
                 table->item(r, 1)->setBackground(QColor(QStringLiteral("#") + qs(t.color)));
             }
@@ -155,12 +162,16 @@ public:
         // [TELA 3 / E3.3] origem: Task::duration (vale para as próximas ocorrências).
         duration_ = tickBox(task.duration, 1);
         form->addRow(QStringLiteral("Duração:"), duration_);
-        // [TELA 3 / E3.4] origem: Task::period.
-        period_ = tickBox(task.period, 1);
+        // [TELA 3 / E3.4] origem: Task::period. Na aperiódica/esporádica o
+        // período define o tipo e não pode mudar (D36): campo desabilitado.
+        const bool aperiodic = isAperiodicKind(task);
+        period_ = tickBox(task.period, aperiodic ? task.period : 1);
+        period_->setEnabled(!aperiodic);
         form->addRow(QStringLiteral("Período:"), period_);
         // [TELA 3 / E3.5] origem: Task::deadline (recalcula o prazo absoluto das ocorrências pendentes).
-        deadline_ = tickBox(task.deadline, 1);
-        form->addRow(QStringLiteral("Prazo:"), deadline_);
+        // Aperiódica sem prazo (0, D32): o campo aceita 0 para não trocar o valor sozinho.
+        deadline_ = tickBox(task.deadline, task.deadline == 0 ? 0 : 1);
+        form->addRow(QStringLiteral("Prazo (0 = sem prazo, só na aperiódica):"), deadline_);
         // [TELA 3 / E3.6] origem: Task::color (RRGGBB).
         color_ = new QLineEdit(qs(task.color));
         form->addRow(QStringLiteral("Cor (RRGGBB):"), colorField(color_));
@@ -196,8 +207,8 @@ public:
         };
         if (arrival_->isEnabled() && arrival_->value() != task_.arrival) add(EditKind::SetArrival, arrival_->value());
         if (duration_->value() != task_.duration) add(EditKind::SetDuration, duration_->value());
-        if (period_->value() != task_.period) add(EditKind::SetPeriod, period_->value());
-        if (deadline_->value() != task_.deadline) add(EditKind::SetDeadline, deadline_->value());
+        if (period_->isEnabled() && period_->value() != task_.period) add(EditKind::SetPeriod, period_->value());
+        if (deadline_->value() != task_.deadline) add(EditKind::SetDeadline, deadline_->value());  // 0 é recusado com motivo
         if (color_->text().trimmed().toUpper().remove(QLatin1Char('#')) != qs(task_.color)) {
             add(EditKind::SetColor, 0, color_->text().trimmed().toStdString());
         }
@@ -241,13 +252,15 @@ public:
         // [TELA 4 / E4.4–E4.6] padrões sugeridos (A3.2); prazo 0 = igual ao período (D8).
         duration_ = tickBox(1, 1);
         form->addRow(QStringLiteral("Duração:"), duration_);
-        period_ = tickBox(10, 0);
-        form->addRow(QStringLiteral("Período (0 = aperiódica, ignorada no Projeto A):"), period_);
+        // Período: > 0 periódica; 0 aperiódica [B1.2]; < 0 esporádica [B1.3].
+        period_ = tickBox(10, -MAX_FIELD_VALUE);
+        form->addRow(QStringLiteral("Período (0 = aperiódica; negativo = esporádica):"), period_);
         deadline_ = tickBox(0, 0);
-        form->addRow(QStringLiteral("Prazo (0 = igual ao período):"), deadline_);
-        // [TELA 4 / E4.7] lista de eventos crua (só o Projeto B a interpreta, D30).
+        form->addRow(QStringLiteral("Prazo (0 = período; |período| na esporádica; sem prazo na aperiódica):"), deadline_);
+        // [TELA 4 / E4.7] lista de eventos crua (D30); na esporádica, os instantes (D31).
         events_ = new QLineEdit;
-        form->addRow(QStringLiteral("Lista de eventos (opcional):"), events_);
+        events_->setPlaceholderText(QStringLiteral("esporádica: instantes relativos ao ingresso, ex.: 0,5,12"));
+        form->addRow(QStringLiteral("Lista de eventos:"), events_);
         layout->addLayout(form);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);

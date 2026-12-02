@@ -31,7 +31,11 @@ void scheduleAndDispatch(SystemSnapshot& s) {
     SchedulerFn scheduler = findScheduler(s.algorithm);
     PriorityGroups groups = scheduler ? scheduler(s) : PriorityGroups{};
 
-    // Escolhe quem executa e despacha.
+    // Escolhe quem executa e despacha. Sem servidor, as aperiódicas/
+    // esporádicas já estão entre as candidatas do escalonador (D35); com
+    // servidor, esperam na fila de aperiódicas (D34).
+    // GANCHO DA ETAPA B2: aqui os servidores escolhidos passarão a executar
+    // uma tarefa retirada da fila de aperiódicas [B2.2].
     std::vector<int> drawn;
     std::vector<int> chosen = chooseTasks(s, groups, drawn);
     dispatch(s, chosen, drawn);
@@ -45,7 +49,8 @@ SystemSnapshot baseState(const Config& config) {
     s.seed = config.seed;
     s.tasks = config.tasks;
     for (Task& task : s.tasks) {
-        task.nextRelease = task.arrival;   // primeira ativação no instante de ingresso
+        // Primeira ativação: o ingresso; na esporádica, ingresso + 1º instante [B1.3].
+        task.nextRelease = firstRelease(task);
     }
     s.cpus.resize(config.cpuCount);
     for (int i = 0; i < config.cpuCount; i++) {
@@ -81,17 +86,31 @@ bool finished(const SystemSnapshot& s) {
     return true;
 }
 
+// Tarefa parada até o usuário (ou um servidor) agir: suspensa, ou
+// aperiódica/esporádica pronta na fila de aperiódicas. GANCHO DA ETAPA B2: no
+// B1 nenhum servidor atende essa fila, então ela não sai dali sozinha (D38);
+// quando os servidores existirem, só conta como parada se nenhum servidor
+// puder mais atendê-la.
+static bool waitsIndefinitely(const Task& t, bool serverPresent) {
+    if (t.state == TaskState::Suspended) return true;
+    return t.state == TaskState::Ready && usesAperiodicQueue(t, serverPresent);
+}
+
 bool stalled(const SystemSnapshot& s) {
-    bool anySuspended = false;
+    const bool serverPresent = hasServer(s.tasks);
+    bool anyBlocked = false;
     for (const Task& t : s.tasks) {
         if (t.ignored || t.state == TaskState::Terminated) continue;
-        if (t.state != TaskState::Suspended || t.released < PERIODIC_ACTIVATION_LIMIT) return false;
+        // Periódica comum (ex.: um servidor ainda sem política) continua
+        // avançando: só para quando ela também terminar.
+        if (!waitsIndefinitely(t, serverPresent) || t.released < activationLimit(t)) return false;
         for (const Job& job : t.jobs) {
-            if (!job.missed && job.absDeadline > s.tick) return false;  // perda de prazo ainda por registrar
+            // Perda de prazo ainda por registrar (sem prazo, NO_DEADLINE, nunca há).
+            if (!job.missed && job.absDeadline != NO_DEADLINE && job.absDeadline > s.tick) return false;
         }
-        anySuspended = true;
+        anyBlocked = true;
     }
-    return anySuspended;
+    return anyBlocked;
 }
 
 /*----------------------------------------------------*/
@@ -145,8 +164,11 @@ void finishActivations(SystemSnapshot& s) {
 
         if (!t.jobs.empty()) {
             t.state = TaskState::Ready;     // há ocorrência enfileirada (D5)
-        } else if (t.released >= PERIODIC_ACTIVATION_LIMIT) {
-            t.state = TaskState::Terminated;  // concluiu a 10ª ocorrência [A4.4] (D6)
+        } else if (t.released >= activationLimit(t)) {
+            // Concluiu a última ocorrência: a 10ª da periódica [A4.4] (D6), a
+            // única da aperiódica, que "terminou e será excluída" (Q5), ou a do
+            // último instante da esporádica.
+            t.state = TaskState::Terminated;
             t.finishTime = s.tick;
             addOccurrence(s, OccurrenceType::TaskFinished, i, -1);
         } else {
@@ -155,21 +177,41 @@ void finishActivations(SystemSnapshot& s) {
     }
 }
 
-// Passo 2: ativações. Cada período cria uma ocorrência com prazo absoluto =
-// ativação + prazo [A3.3]. Se a anterior ainda não terminou, a nova é
-// enfileirada (D5).
+// Próxima ativação depois da que acabou de acontecer. Periódica: um período
+// depois. Esporádica: ingresso + próximo instante da lista [B1.3]. Aperiódica:
+// não há outra (activationLimit = 1), então o valor fica como está.
+static Tick nextReleaseAfter(const Task& t) {
+    if (t.kind == TaskKind::Sporadic) {
+        const std::size_t next = static_cast<std::size_t>(t.released);
+        return next < t.sporadicOffsets.size() ? t.arrival + t.sporadicOffsets[next] : t.nextRelease;
+    }
+    if (t.kind == TaskKind::Aperiodic) return t.nextRelease;
+    return t.nextRelease + t.period;
+}
+
+// Passo 2: ativações. Cada ativação cria uma ocorrência com prazo absoluto =
+// ativação + prazo [A3.3] (sem prazo: NO_DEADLINE, D32). Se a anterior ainda
+// não terminou, a nova é enfileirada (D5). Vale para os três tipos: a
+// periódica a cada período, a aperiódica uma vez no ingresso [B1.2] e a
+// esporádica em ingresso + cada instante da lista [B1.3].
 void releaseActivations(SystemSnapshot& s) {
+    const bool serverPresent = hasServer(s.tasks);  // define a fila de destino (D34, D35)
     for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
         Task& t = s.tasks[i];
-        if (t.ignored || t.state == TaskState::Terminated) continue;  // fora do A (D7) ou encerrada
-        if (t.released >= PERIODIC_ACTIVATION_LIMIT || t.nextRelease != s.tick) continue;
+        if (t.ignored || t.state == TaskState::Terminated) continue;  // não simulada (D31) ou encerrada
+        if (t.released >= activationLimit(t) || t.nextRelease != s.tick) continue;
 
         const bool queued = !t.jobs.empty();
-        t.jobs.push_back(Job{s.tick, s.tick + t.deadline, t.duration, t.duration, false});
+        const Tick absDeadline = t.deadline > 0 ? s.tick + t.deadline : NO_DEADLINE;
+        t.jobs.push_back(Job{s.tick, absDeadline, t.duration, t.duration, false});
         t.released++;
-        t.nextRelease += t.period;
-        // Arrival a cada ativação: a ocorrência entra na fila de prontos (Q5) [A2.2].
-        addOccurrence(s, OccurrenceType::Arrival, i, -1, queued ? "enfileirada" : "");
+        t.nextRelease = nextReleaseAfter(t);
+        // Arrival a cada ativação: a ocorrência entra na fila de prontos (Q5)
+        // [A2.2]; com servidor, a aperiódica/esporádica entra na fila de
+        // aperiódicas [B1.1] e a nota registra isso.
+        std::string note = usesAperiodicQueue(t, serverPresent) ? "fila de aperiódicas" : "";
+        if (queued) note += note.empty() ? "enfileirada" : ", enfileirada";
+        addOccurrence(s, OccurrenceType::Arrival, i, -1, note);
 
         // Ready e Running só ganham trabalho; Suspended continua suspensa.
         if (t.state == TaskState::NotArrived || t.state == TaskState::Dormant) {
@@ -225,6 +267,25 @@ std::vector<int> chooseTasks(const SystemSnapshot& s, const PriorityGroups& grou
         }
     }
     return chosen;
+}
+
+// Ordem da fila de prontos (D3, como no A): ativação da ocorrência corrente e,
+// em empate, índice. Toda tarefa comparada tem ocorrência pendente.
+static bool releasedBefore(const SystemSnapshot& s, int a, int b) {
+    const Tick ra = s.tasks[a].jobs.front().release;
+    const Tick rb = s.tasks[b].jobs.front().release;
+    return ra != rb ? ra < rb : a < b;
+}
+
+// Ordem da fila de aperiódicas (D34), para os servidores da Etapa B2: com
+// prazo, por prazo absoluto (EDF); sem prazo, FIFO por ativação (resposta do
+// professor sobre a §2.8.2). Uma chave só cobre os dois casos: as sem prazo
+// têm NO_DEADLINE, ficam depois das com prazo e empatam entre si, e o empate
+// cai na ativação (FIFO) e no índice.
+static bool aperiodicQueueBefore(const SystemSnapshot& s, int a, int b) {
+    const Tick da = s.tasks[a].jobs.front().absDeadline;
+    const Tick db = s.tasks[b].jobs.front().absDeadline;
+    return da != db ? da < db : releasedBefore(s, a, b);
 }
 
 // Passos 5 e 6: despacho. 'chosen' são as tarefas que executam em
@@ -300,17 +361,21 @@ void dispatch(SystemSnapshot& s, const std::vector<int>& chosen, const std::vect
         }
     }
 
-    // Passo 6: fila global de prontos [A1.2], por ativação da ocorrência
-    // corrente e, em empate, por índice.
+    // Passo 6: filas globais, recalculadas a cada instante a partir dos
+    // estados. Pronta vai para a fila de prontos [A1.2]; com servidor no
+    // sistema, a aperiódica/esporádica pronta vai para a fila de aperiódicas,
+    // separada, para não interferir nas periódicas [B1.1] (D34).
+    const bool serverPresent = hasServer(s.tasks);
     s.readyQueue.clear();
+    s.aperiodicQueue.clear();
     for (int i = 0; i < taskCount; ++i) {
-        if (s.tasks[i].state == TaskState::Ready) s.readyQueue.push_back(i);
+        if (s.tasks[i].state != TaskState::Ready) continue;
+        (usesAperiodicQueue(s.tasks[i], serverPresent) ? s.aperiodicQueue : s.readyQueue).push_back(i);
     }
-    std::sort(s.readyQueue.begin(), s.readyQueue.end(), [&s](int a, int b) {
-        Tick ra = s.tasks[a].jobs.front().release;
-        Tick rb = s.tasks[b].jobs.front().release;
-        return ra != rb ? ra < rb : a < b;
-    });
+    std::sort(s.readyQueue.begin(), s.readyQueue.end(),
+              [&s](int a, int b) { return releasedBefore(s, a, b); });
+    std::sort(s.aperiodicQueue.begin(), s.aperiodicQueue.end(),
+              [&s](int a, int b) { return aperiodicQueueBefore(s, a, b); });
 }
 
 // ---------------------------------------------------------------------------
@@ -387,7 +452,7 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
     std::string warning;  // aviso devolvido junto com ok = true
     int target = e.taskIndex;
 
-    // Edição de tarefa: a tarefa precisa existir e ser simulada no Projeto A.
+    // Edição de tarefa: a tarefa precisa existir e ser simulada.
     const bool onTask = e.kind != EditKind::SetAlgorithm && e.kind != EditKind::SetCpuCount &&
                         e.kind != EditKind::SetQuantum && e.kind != EditKind::SetSeed &&
                         e.kind != EditKind::AddTask;
@@ -398,7 +463,7 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         }
         t = &s.tasks[e.taskIndex];
         if (t->ignored) {
-            return refuse("A tarefa '" + t->id + "' não é simulada no Projeto A (" + t->ignoredReason + ").");
+            return refuse("A tarefa '" + t->id + "' não é simulada (" + t->ignoredReason + ").");
         }
     }
     const std::string name = t ? "A tarefa '" + t->id + "'" : "";
@@ -459,6 +524,11 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         }
         break;
     case EditKind::ActivateNow:
+        // Aperiódica/esporádica: as ativações vêm do arquivo [B1.2, B1.3];
+        // antecipar uma esporádica poderia violar o intervalo mínimo (D36).
+        if (isAperiodicKind(*t)) {
+            return refuse(name + " é aperiódica/esporádica: as ativações dela vêm do ingresso e da lista_eventos e não podem ser antecipadas.");
+        }
         if (t->state != TaskState::Dormant) {
             return refuse(name + " " + stateText(t->state) + ": só uma tarefa dormente (esperando a próxima ativação) pode ser ativada agora.");
         }
@@ -483,7 +553,9 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         std::string bad = checkRange("ingresso", 0);
         if (!bad.empty()) return refuse(bad);
         t->arrival = v;
-        t->nextRelease = v;  // se for agora, a ativação acontece neste instante
+        // Se for agora, a ativação acontece neste instante. Na esporádica os
+        // instantes são relativos ao ingresso [B1.3] e mudam junto (D36).
+        t->nextRelease = firstRelease(*t);
         note = "ingresso de '" + t->id + "' = " + std::to_string(v);
         break;
     }
@@ -495,6 +567,11 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         break;
     }
     case EditKind::SetPeriod: {
+        // O sinal do período define o tipo (0 aperiódica, < 0 esporádica) e,
+        // na esporádica, o intervalo mínimo já validado contra a lista (D36).
+        if (isAperiodicKind(*t)) {
+            return refuse(name + " é aperiódica/esporádica: o período define o tipo da tarefa e não pode ser alterado durante a simulação. Remova a tarefa e adicione outra.");
+        }
         std::string bad = checkRange("periodo", 1);
         if (!bad.empty()) return refuse(bad);
         if (t->released > 0) {
@@ -599,7 +676,8 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
             return refuse("O ingresso da nova tarefa (" + std::to_string(added.arrival) +
                           ") não pode ficar no passado: deve ser >= " + std::to_string(now) + " (instante atual).");
         }
-        added.nextRelease = added.arrival;  // se for agora, é ativada neste instante
+        // Se for agora, é ativada neste instante; a esporádica, em ingresso + 1º instante.
+        added.nextRelease = firstRelease(added);
         target = static_cast<int>(s.tasks.size());
         s.tasks.push_back(added);
         warning = check.message;
@@ -716,9 +794,10 @@ std::size_t estimateSnapshotBytes(const SystemSnapshot& s) {
     for (const Task& t : s.tasks) {
         bytes += sizeof(Task) + t.jobs.capacity() * sizeof(Job) + t.id.capacity() +
                  t.color.capacity() + t.rawEvents.capacity() + t.ignoredReason.capacity() +
-                 t.blockReason.capacity();
+                 t.blockReason.capacity() + t.sporadicOffsets.capacity() * sizeof(Tick);
     }
-    bytes += s.cpus.capacity() * sizeof(CPU) + s.readyQueue.capacity() * sizeof(int);
+    bytes += s.cpus.capacity() * sizeof(CPU) + s.readyQueue.capacity() * sizeof(int) +
+             s.aperiodicQueue.capacity() * sizeof(int);
     for (const Occurrence& o : s.occurrences) bytes += sizeof(Occurrence) + o.note.capacity();
     return bytes;
 }
@@ -732,13 +811,25 @@ RunSummary Simulator::advance(Tick target, std::size_t maxBytes, bool stopWhenSt
     std::size_t steps = 0;
     while (!isFinished() && current().tick < target) {
         if (stopWhenStalled && stalled(current())) {
-            std::string ids;
+            // Lista separada por motivo, para a mensagem dizer o que fazer [A5].
+            std::string suspended, waiting;
             for (const Task& t : current().tasks) {
-                if (!t.ignored && t.state == TaskState::Suspended) ids += (ids.empty() ? "" : ", ") + t.id;
+                if (t.ignored || t.state == TaskState::Terminated) continue;
+                std::string& list = t.state == TaskState::Suspended ? suspended : waiting;
+                list += (list.empty() ? "" : ", ") + t.id;
             }
-            summary.message = "Simulação parada no instante " + std::to_string(current().tick) +
-                              ": só restam tarefas suspensas (" + ids + "), que não voltam sozinhas. "
-                              "Retome-as ou force o término delas.";
+            summary.message = "Simulação parada no instante " + std::to_string(current().tick) + ": só restam ";
+            if (!suspended.empty()) {
+                summary.message += "tarefas suspensas (" + suspended + "), que não voltam sozinhas. "
+                                   "Retome-as ou force o término delas.";
+            }
+            if (!waiting.empty()) {
+                // GANCHO DA ETAPA B2: com os servidores implementados, a fila é atendida (D38).
+                summary.message += std::string(suspended.empty() ? "" : " Restam também ") +
+                                   "tarefas aperiódicas/esporádicas na fila de aperiódicas (" + waiting +
+                                   "), que só os servidores atendem; a política dos servidores ainda não "
+                                   "foi implementada (Etapa B2).";
+            }
             break;
         }
         if ((history_.size() + 1) * perSnapshot > maxBytes) {

@@ -121,8 +121,8 @@ Cada caso passa a **string** a `parseConfig` e verifica `errors`/`warnings`/camp
 | P9 | `qtde_cpus` = `0`, `65` (`MAX_CPUS+1`), `abc`, `1.5` | Erro em cada caso; `1` e `64` válidos |
 | P10 | ID duplicado (inclusive `a1` × `A1`) | Erro citando as duas linhas |
 | P11 | Cor `GG0000`, `FFF`, `1234567`; cor repetida; cor `000000`; cor `FFFFFF` | Erro "esperado RRGGBB" nos três primeiros; `#FF0000` tolerado; cor vazia ⇒ paleta automática (sem erro); repetida, quase preta ou quase branca ⇒ **aviso** e a tarefa recebe outra cor livre (D17) |
-| P12 | Número inválido em cada campo (`ingresso=-1`, `duracao=0`, `periodo=x`, `periodo=-5`, `prazo=-2`, `duracao=1.5`) | Erro apontando **linha, campo e valor**; `periodo=-5` é erro no A (Q10) |
-| P13 | `periodo=0` (aperiódica), ID `BS01` com período > 0, + 1 tarefa periódica válida | `ok()`; a aperiódica fica `ignored` com `ignoredReason` e **aviso** claro (D7); `BS01` carrega como **periódica comum**, sem aviso (Q12); a válida carrega |
+| P12 | Número inválido em cada campo (`ingresso=-1`, `duracao=0`, `periodo=x`, `periodo=-5`, `prazo=-2`, `duracao=1.5`) | Erro apontando **linha, campo e valor**; `periodo=-5` era erro no A (Q10); **no B** é esporádica (sem instantes: ignorada com aviso, D31) |
+| P13 | `periodo=0` (aperiódica), ID `BS01` com período > 0, + 1 tarefa periódica válida | `ok()`; **no B** a aperiódica é simulada (período 0 no TCB, B1.2) e, como há `BS01`, vai para a fila de aperiódicas, com aviso; `BS01` é reconhecido como servidor (D37) e executa como periódica comum até o B2 (no A: aperiódica ignorada, D7, e `BS01` sem aviso, Q12); a válida carrega |
 | P14 | Ida e volta: `parseConfig` → `serializeConfig` → `parseConfig` | Configs iguais; `lista_eventos` com `;` internos preservada; prazo vazio ⇒ preenchido com o período |
 
 Casos extras de robustez: arquivo vazio; só espaços; 100 000 tarefas (tempo razoável); linha de 1 MB; bytes binários; só tarefas aperiódicas ⇒ carrega com aviso e termina no instante 0 (Fase 7); quantum 0 ⇒ carrega; UTF-16 (LE e BE) e ANSI ⇒ convertidos com aviso.
@@ -165,6 +165,27 @@ Gerador com semente fixa (reproduzível): 10 000 sistemas com 1–12 tarefas, `p
 - [x] 1 CPU e 64 CPUs; 200 tarefas; simulação de 100 000 ticks exporta sem travar *(64 CPUs + 200 tarefas: ~8 s; ~93 000 ticks: ~9 s)*. Zoom e rolagem fluidos *(Fase 7: Ctrl+roda e rolagem simuladas, pior caso 25 ms; conferir também com o mouse na defesa)*.
 - [x] Fechar a janela durante o "play" não trava nem vaza.
 - [ ] **Standalone (RG5):** gerar `dist/`, copiar para um caminho novo, rodar com `PATH` mínimo (Windows: `set PATH=C:\Windows\System32` e executar o `.exe`) e, idealmente, em VM/Windows Sandbox sem Qt instalado. *(cópia + PATH mínimo: verificado de novo na Fase 7, com a cópia limpa dos arquivos de `simulador/`; esta máquina não tem Windows Sandbox: falta testar num PC sem Qt)*
+
+## 7b. Etapa B1 — aperiódicas e esporádicas (Projeto B)
+
+Regra: sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta do professor no canal da turma, 26/11/2026); com servidor (id `BSxx/PSxx/DSxx/SSxx`), esperam na fila de aperiódicas (D34, D35). Implementado em `tests.cpp` (`testParserSporadic`, `testAperiodicEngine`, `testAperiodicEdits`, `testAperiodicFuzz`).
+
+**Parser:** aperiódica sem prazo (prazo 0, sem aviso de prazo); esporádica `10;1;-5;;0,5,12` ⇒ instantes `{0,5,12}`, prazo 5, primeira ativação em 10 (e `;;5` ⇒ 15); espaços e vírgula final tolerados; diferença igual ao mínimo é válida; `0,4,10` com `-5` ⇒ erro citando "0 e 4", "4 tick(s)", "|periodo| = 5" (duas violações ⇒ dois erros); `9,0,4` com `-3` ⇒ ordenado com aviso; `x`, `-1` e `0;5` ⇒ erro de instante; lista vazia ⇒ ignorada com aviso; ida e volta preserva período negativo e instantes; aviso "concorrem" sem servidor e "fila de aperiódicas" com servidor; `serverTypeFromId`.
+
+**Cenários (calculados à mão; notação de §2):**
+| Cód. | Configuração | Esperado |
+|---|---|---|
+| B1-1 | `RM;2;1` · `1;;0;2;5;5` · `A;;0;4;0` | `0:1 1:1 2:A 3:A 4:A 5:1 6:1 7:A 8:- 9:- 10:1 11:1`; `Preemption` de A em 5; `Termination`+`TaskFinished` de A em 8; A sem prazo nunca perde; A na `readyQueue` em 0; `waitTicks` de A = 4; fim em 47 |
+| B1-2 | `RM;2;1` · `1;;0;3;6;6` · `A;;1;1;0;2` | chave RM de A = prazo 2 < 6: `0:1 1:A 2:1 3:1 4:- 5:- 6:1`; `Preemption` de T1 em 1; prazo absoluto de A = 3 |
+| B1-3 | `EDF;2;1` · `1;;0;2;4;4` · `A;;0;3;0` | `1 1 A A 1 1 A - 1 1`; `Preemption` de A em 4; A termina em 7 |
+| B1-4 | `EDF;2;1` · `S;;10;1;-5;;0,5,12` | `Arrival` em 10, 15, 22; `Termination` em 11, 16, 23; `Dormant` em 12; prazo absoluto 20 na 2ª; fim em 23 |
+| B1-5 | `RM;2;1` · `BS01;;0;1;4;4` · `A;;1;2;0` · `E;;2;1;-3;5;0,3` | A e E nunca executam; `aperiodicQueue` em 2 = `[E, A]` (E tem prazo); `DeadlineMiss` de E em 7 e 10; BS01 idêntico ao sistema sem A e E; `runToEnd` para em 37 (`stalled`) com a mensagem da Etapa B2 |
+| B1-6 | `EDF;2;2` · `1;;0;2;4;4` · `A;;0;3;0` · `B;;1;1;0` | CPU1 `1 1 B - 1`, CPU2 `A A A - -`; B na `readyQueue` em 1 |
+| Edição | G1 + `AddTask` S (`5;1;-2;;0,2`) no instante 3 | grade 3..9 `- 1 S 2 S 1 2`; S preempta T2 em 7; `Termination` de S em 6 e 8; `ActivateNow` e `SetPeriod` recusados; `SetArrival` desloca a 1ª ativação; `AddTask` com `0,1` recusado ("intervalo mínimo") |
+
+**Invariantes novas** (verificadas em todo histórico): **11.** toda tarefa `Ready` está em exatamente uma fila; a `aperiodicQueue` só tem aperiódicas/esporádicas e só existe com servidor; **12.** com servidor, aperiódica/esporádica nunca está `Running` por conta própria (no B2 vira "só dentro de um servidor"). A 6 usa `activationLimit` (10 / 1 / nº de instantes).
+
+**Fuzz B1:** 1000 sistemas (100 com `--rapido`) com periódicas + aperiódicas/esporádicas válidas, metade com servidor: invariantes 1–12; sem servidor termina com a invariante 6; com servidor para por `stalled` e as periódicas ficam idênticas às do sistema sem aperiódicas; determinismo a cada 10.
 
 ## 8. Qualidade de build
 
