@@ -16,8 +16,15 @@
 // arquivo válido nunca falhe [A3.3.7]. Severidade e texto de cada mensagem
 // ficam na tabela MESSAGES.
 //
-// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A4.4, A5.
-// Decisões: D4, D7, D8, D12, D17, D18, D29, D30; respostas Q10 e Q12.
+// Projeto B (Etapa B1): período 0 = tarefa aperiódica [B1.2]; período
+// negativo = tarefa esporádica [B1.3], com os instantes em lista_eventos e a
+// verificação do intervalo mínimo entre eles. No Projeto A o período negativo
+// era erro (Q10: "no A é erro, no B tem suas particularidades").
+//
+// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3.
+// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37; respostas Q10 e
+// Q12 e resposta do professor no canal da turma (26/11/2026) sobre
+// aperiódicas sem servidor.
 // =============================================================================
 #pragma once
 
@@ -56,12 +63,18 @@ enum class MsgCode {
     TaskMissingField,
     TaskInvalidValue,
     TaskDuplicateId,
-    NegativePeriod,
     InvalidColor,
+    SporadicInvalidInstant,
+    SporadicMinInterval,
 
     // Avisos: o item recebe um valor padrão ou é ignorado, e o arquivo carrega
-    AperiodicIgnored,
     NoValidTasks,
+    AperiodicDirect,
+    AperiodicWaitServer,
+    ServerPending,
+    SporadicUnsorted,
+    SporadicEmpty,
+    SporadicDefaultDeadline,
     ConvertedEncoding,
     SystemMissingValue,
     AutoColor,
@@ -98,15 +111,32 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
      {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: o campo '{}' tem o valor inválido '{}' ({})."}},
     {MsgCode::TaskDuplicateId,
      {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: o id '{}' já é usado na linha {} (maiúsculas e minúsculas contam como iguais)."}},
-    {MsgCode::NegativePeriod,
-     {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: o campo 'periodo' tem o valor '{}'; período negativo é erro no Projeto A (tarefas esporádicas só no Projeto B)."}},
     {MsgCode::InvalidColor,
      {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: a cor '{}' não está no formato RRGGBB hexadecimal (ex.: F0E0D0)."}},
+    // Esporádica [B1.3] (D31): a lista é "instante01,instante02,...", com
+    // instantes relativos ao ingresso.
+    {MsgCode::SporadicInvalidInstant,
+     {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: o campo 'lista_eventos' da tarefa esporádica '{}' tem o instante inválido '{}' (cada instante deve ser um número inteiro entre 0 e {}, relativo ao ingresso, e os instantes são separados por vírgula, ex.: 0,5,12)."}},
+    {MsgCode::SporadicMinInterval,
+     {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: no campo 'lista_eventos' da tarefa esporádica '{}', os instantes {} e {} estão a {} tick(s) um do outro, menos que o intervalo mínimo |periodo| = {} entre duas ocorrências consecutivas."}},
 
-    {MsgCode::AperiodicIgnored,
-     {Severity::Warning, "Linha {}: a tarefa '{}' é aperiódica (período 0) e será ignorada no Projeto A."}},
     {MsgCode::NoValidTasks,
-     {Severity::Warning, "Nenhuma tarefa periódica para simular: todas as tarefas do arquivo são aperiódicas e foram ignoradas. A simulação termina no instante 0."}},
+     {Severity::Warning, "Nenhuma tarefa para simular: todas as tarefas do arquivo foram ignoradas (o motivo de cada uma está no aviso da sua linha). A simulação termina no instante 0."}},
+    // Sem servidor: concorrem direto com as periódicas (resposta do professor
+    // no canal da turma, 26/11/2026) (D35). Aviso só informativo.
+    {MsgCode::AperiodicDirect,
+     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e nenhum servidor (BSxx, PSxx, DSxx ou SSxx): elas concorrem pela CPU diretamente com as periódicas, na mesma fila de prontos. No RM, a prioridade delas vem do prazo relativo (sem prazo = menor prioridade)."}},
+    // Com servidor: esperam na fila de aperiódicas [B1.1, B2.2] (D34, D38).
+    {MsgCode::AperiodicWaitServer,
+     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e servidor(es) ({}): elas esperam na fila de aperiódicas, que só os servidores atendem. A política dos servidores ainda não foi implementada (Etapa B2), então nesta versão elas não executam."}},
+    {MsgCode::ServerPending,
+     {Severity::Warning, "Linha {}: a tarefa '{}' é um servidor ({}). A política do servidor ainda não foi implementada (Etapa B2): por enquanto ela executa como uma tarefa periódica comum."}},
+    {MsgCode::SporadicUnsorted,
+     {Severity::Warning, "Linha {}: os instantes da tarefa esporádica '{}' não estavam em ordem crescente e foram ordenados: {}."}},
+    {MsgCode::SporadicEmpty,
+     {Severity::Warning, "Linha {}: a tarefa esporádica '{}' (período negativo) não tem instantes no campo 'lista_eventos' (formato: instante01,instante02,...). Sem instantes ela nunca seria ativada, então será ignorada."}},
+    {MsgCode::SporadicDefaultDeadline,
+     {Severity::Warning, "Linha {}: prazo da tarefa esporádica '{}' não informado (ou 0). Usando o intervalo mínimo |periodo| ({})."}},
     {MsgCode::ConvertedEncoding,
      {Severity::Warning, "O arquivo está em {} e foi convertido para UTF-8."}},
     {MsgCode::SystemMissingValue,
@@ -126,7 +156,7 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
     {MsgCode::DurationAfterPeriod,
      {Severity::Warning, "Linha {}: a duração ({}) da tarefa '{}' é maior que o período ({}): as ocorrências vão se acumular e perder prazos."}},
     {MsgCode::EventsStored,
-     {Severity::Warning, "Linha {}: a lista de eventos da tarefa '{}' foi guardada, mas só é simulada no Projeto B."}},
+     {Severity::Warning, "Linha {}: a lista de eventos da tarefa '{}' foi guardada, mas nesta versão só os instantes das tarefas esporádicas são interpretados."}},
     {MsgCode::ExtraFields,
      {Severity::Warning, "Linha {}: campos a mais foram ignorados."}},
 };

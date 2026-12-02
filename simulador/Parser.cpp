@@ -9,7 +9,9 @@
 //   3. a primeira linha útil é a do sistema (parseSystemLine) e as demais são
 //      tarefas (parseTaskLine); cada linha é validada inteira, para o usuário
 //      ver todos os erros de uma vez;
-//   4. regras do arquivo inteiro (mínimo de 2 linhas, alguma tarefa simulável).
+//   4. regras do arquivo inteiro (mínimo de 2 linhas, alguma tarefa simulável,
+//      aviso de para onde vão as aperiódicas: fila de prontos sem servidor,
+//      fila de aperiódicas com servidor).
 //
 // Requisitos e decisões: cabeçalho de Parser.h.
 // =============================================================================
@@ -17,6 +19,7 @@
 #include "Parser.h"
 #include "Scheduler.h"   // registro de algoritmos [A4.2]
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -394,22 +397,61 @@ bool readTaskInt(const std::vector<std::string>& fields, std::size_t index,
     return true;
 }
 
-// Lê o período. Valor negativo é erro do arquivo no Projeto A (A3.3, Q10), com
-// mensagem própria; no Projeto B indicará tarefa esporádica (B1.3).
-bool readPeriod(const std::vector<std::string>& fields, Tick& target,
-                int lineNumber, ParseResult& result) {
-    std::string raw = fieldAt(fields, 4);
-    Tick value = 0;
-    if (parseInt(raw, value) && value < 0) {
-        addMessage(result, MsgCode::NegativePeriod, {std::to_string(lineNumber), raw});
-        return false;
+// Lê os instantes de uma tarefa esporádica [B1.3] (D31) de 'raw' (a
+// lista_eventos, "instante01,instante02,..."). Cada instante é relativo ao
+// ingresso: inteiro de 0 a MAX_FIELD_VALUE. Itens vazios ("0,,5" ou vírgula
+// no fim) são ignorados, como os espaços [A3.3.6]. Instantes fora de ordem
+// são ordenados com aviso: a ordem não muda o significado de "liberar em
+// ingresso + instante", e na dúvida o arquivo deve carregar [A3.3.7]. Depois,
+// verifica a propriedade de tempo mínimo: dois instantes consecutivos a menos
+// de 'minGap' = |periodo| ticks é erro, com os dois instantes e a distância
+// [A3.3.6]. Devolve false se houve erro; os instantes válidos ficam em 'out'.
+bool parseSporadicInstants(const std::string& raw, Tick minGap, const std::string& id,
+                           int lineNumber, ParseResult& result, std::vector<Tick>& out) {
+    const std::string line = std::to_string(lineNumber);
+    out.clear();
+    bool ok = true;
+
+    std::stringstream stream(raw);
+    std::string item;
+    while (std::getline(stream, item, ',')) {
+        item = trim(item);
+        if (item.empty()) continue;
+        Tick value = 0;
+        if (!parseInt(item, value) || value < 0 || value > MAX_FIELD_VALUE) {
+            addMessage(result, MsgCode::SporadicInvalidInstant,
+                       {line, id, item, std::to_string(MAX_FIELD_VALUE)});
+            ok = false;  // continua, para mostrar todos os instantes inválidos
+        } else {
+            out.push_back(value);
+        }
     }
-    return readTaskInt(fields, 4, "periodo", 0, target, lineNumber, result);
+    if (!ok) return false;
+
+    if (!std::is_sorted(out.begin(), out.end())) {
+        std::sort(out.begin(), out.end());
+        std::string sorted;
+        for (Tick value : out) sorted += (sorted.empty() ? "" : ",") + std::to_string(value);
+        addMessage(result, MsgCode::SporadicUnsorted, {line, id, sorted});
+    }
+
+    // Propriedade de tempo mínimo entre ocorrências consecutivas [B1.3]. Todas
+    // as violações são listadas, para o usuário corrigir de uma vez.
+    for (std::size_t k = 1; k < out.size(); ++k) {
+        const Tick gap = out[k] - out[k - 1];
+        if (gap < minGap) {
+            addMessage(result, MsgCode::SporadicMinInterval,
+                       {line, id, std::to_string(out[k - 1]), std::to_string(out[k]),
+                        std::to_string(gap), std::to_string(minGap)});
+            ok = false;
+        }
+    }
+    return ok;
 }
 
-// lista_eventos: tudo depois do 6º ';' (D30). O formato dos eventos só é
-// definido no Projeto B e pode conter ';', então os campos restantes são
-// juntados de volta [A3.3.5].
+// lista_eventos: tudo depois do 6º ';' (D30). Fora da esporádica, o formato
+// dos eventos não foi definido (Q-B1) e pode conter ';', então os campos
+// restantes são juntados de volta [A3.3.5].
 std::string eventsText(const std::vector<std::string>& fields) {
     std::string out;
     for (std::size_t i = 6; i < fields.size(); ++i) {
@@ -447,9 +489,23 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
     // Campos 2 a 5. As mensagens usam os nomes do formato do arquivo [A3.3].
     ok = readTaskInt(fields, 2, "ingresso", 0, task.arrival,  lineNumber, result) && ok;
     ok = readTaskInt(fields, 3, "duracao",  1, task.duration, lineNumber, result) && ok;
-    ok = readPeriod(fields, task.period, lineNumber, result) && ok;  // negativo é erro [A3.3]
-    // Prazo opcional: vazio ou 0 vale o período [A3.2] (D8); negativo é erro.
+    // Período: o sinal define o tipo [B1.2, B1.3]; a faixa é simétrica. No
+    // Projeto A o negativo era erro (Q10); no B indica tarefa esporádica.
+    ok = readTaskInt(fields, 4, "periodo", -MAX_FIELD_VALUE, task.period, lineNumber, result) && ok;
+    // Prazo opcional: vazio ou 0 recebe o padrão do tipo (D8, D32, D33); negativo é erro.
     ok = readTaskInt(fields, 5, "prazo", 0, task.deadline, lineNumber, result, true) && ok;
+
+    // Campo 6 em diante: lista de eventos, opcional, guardada como texto (D30).
+    // Na esporádica ela é a lista de instantes, validada aqui para que um
+    // erro nela impeça a tarefa de entrar, como nos outros campos [B1.3].
+    task.rawEvents = eventsText(fields);
+    if (task.period < 0) {
+        task.kind = TaskKind::Sporadic;
+        ok = parseSporadicInstants(task.rawEvents, -task.period, task.id, lineNumber, result,
+                                   task.sporadicOffsets) && ok;
+    } else if (task.period == 0) {
+        task.kind = TaskKind::Aperiodic;  // ativada uma vez, no ingresso [B1.2]
+    }
 
     // Campo 1: cor, em maiúsculas ("ff0000" = "FF0000") [A3.3.2]. Vazia usa a
     // paleta automática; fora de RRGGBB é erro (D17).
@@ -467,21 +523,49 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
         return;  // com erro, a tarefa não é adicionada
     }
 
-    // Campo 6 em diante: lista de eventos, opcional, guardada como texto (D30).
-    task.rawEvents = eventsText(fields);
-    if (!task.rawEvents.empty()) {
+    // Fora da esporádica, a lista só é guardada (Q-B1, D30).
+    if (!task.rawEvents.empty() && task.kind != TaskKind::Sporadic) {
         addMessage(result, MsgCode::EventsStored, {line, task.id});
     }
 
-    if (task.period == 0) {
-        // Aperiódica: carregada e marcada como ignorada, sem simular no A (A4.4,
-        // D7). Continua no TCB para aparecer na tabela.
-        task.kind = TaskKind::Aperiodic;
-        task.ignored = true;
-        task.ignoredReason = "aperiódica (período 0): só é simulada no Projeto B";
-        addMessage(result, MsgCode::AperiodicIgnored, {line, task.id});  // [A4.4]
+    if (task.kind == TaskKind::Aperiodic) {
+        // Aperiódica [B1.2]: o período 0 fica no TCB. Prazo 0 ou vazio = sem
+        // prazo (D32): é o padrão de tarefa aperiódica na teoria de tempo real
+        // (prazo brando ou nenhum); prazo > 0 vale a partir do ingresso.
+    } else if (task.kind == TaskKind::Sporadic) {
+        const Tick minGap = -task.period;  // intervalo mínimo entre ocorrências [B1.3]
+        if (task.sporadicOffsets.empty()) {
+            // Sem instantes a tarefa nunca seria ativada: carregada, mas
+            // ignorada com aviso, para o arquivo válido carregar [A3.3.7] (D31).
+            task.ignored = true;
+            task.ignoredReason = "esporádica sem instantes em lista_eventos: nunca é ativada";
+            addMessage(result, MsgCode::SporadicEmpty, {line, task.id});
+        } else {
+            // Prazo vazio ou 0 = intervalo mínimo, como o período na periódica (D33).
+            if (task.deadline == 0) {
+                task.deadline = minGap;
+                addMessage(result, MsgCode::SporadicDefaultDeadline, {line, task.id, std::to_string(minGap)});
+            } else if (task.deadline > minGap) {
+                addMessage(result, MsgCode::DeadlineAfterPeriod,
+                           {line, std::to_string(task.deadline), task.id, std::to_string(minGap)});
+            }
+            if (task.duration > minGap) {
+                addMessage(result, MsgCode::DurationAfterPeriod,
+                           {line, std::to_string(task.duration), task.id, std::to_string(minGap)});
+            }
+        }
     } else {
-        // Ids BSxx/PSxx/DSxx/SSxx com período > 0 são periódicas comuns no A (Q12).
+        // Id BSxx/PSxx/DSxx/SSxx com período > 0 é um servidor [B2] (D37): o
+        // tipo fica no TCB, o que já manda as aperiódicas para a fila de
+        // aperiódicas (D34). GANCHO DA ETAPA B2: a política do servidor;
+        // até lá ele executa como periódica comum, como no A (Q12).
+        task.server = serverTypeFromId(task.id);
+        if (task.server != ServerType::None) {
+            static const char* const names[] = {"", "Background Server", "Polling Server",
+                                                "Deferrable Server", "Sporadic Server"};
+            addMessage(result, MsgCode::ServerPending,
+                       {line, task.id, names[static_cast<int>(task.server)]});
+        }
         if (task.deadline == 0) {
             task.deadline = task.period;
             addMessage(result, MsgCode::DefaultDeadline, {line, task.id, std::to_string(task.period)});
@@ -562,10 +646,14 @@ static ParseResult parseText(const std::string& text) {
         }
     }
 
-    // Tarefas simuladas (as aperiódicas ficam de fora no A).
+    // Tarefas simuladas (só a esporádica sem instantes fica de fora, D31) e,
+    // entre elas, as aperiódicas/esporádicas.
     int simulated = 0;
+    int aperiodic = 0;
     for (const Task& task : result.config.tasks) {
-        if (!task.ignored) ++simulated;
+        if (task.ignored) continue;
+        ++simulated;
+        if (isAperiodicKind(task)) ++aperiodic;
     }
 
     if (!systemLineRead) {
@@ -573,9 +661,24 @@ static ParseResult parseText(const std::string& text) {
     } else if (taskLines == 0) {
         addMessage(result, MsgCode::TooFewLines);       // [A3.3.1]
     } else if (simulated == 0 && result.errors.empty()) {
-        // O arquivo obedece ao formato, então carrega [A3.3.7]; as aperiódicas
-        // são ignoradas e isso é avisado [A4.4]. A simulação termina no instante 0.
+        // O arquivo obedece ao formato, então carrega [A3.3.7]; cada tarefa
+        // ignorada já tem o seu aviso. A simulação termina no instante 0.
         addMessage(result, MsgCode::NoValidTasks);
+    }
+    // Para onde vão as aperiódicas/esporádicas (D34, D35): o usuário é
+    // avisado nos dois casos, porque muda o comportamento da simulação.
+    if (aperiodic > 0) {
+        if (hasServer(result.config.tasks)) {
+            std::string servers;
+            for (const Task& task : result.config.tasks) {
+                if (!task.ignored && task.server != ServerType::None) {
+                    servers += (servers.empty() ? "" : ", ") + task.id;
+                }
+            }
+            addMessage(result, MsgCode::AperiodicWaitServer, {std::to_string(aperiodic), servers});
+        } else {
+            addMessage(result, MsgCode::AperiodicDirect, {std::to_string(aperiodic)});
+        }
     }
 
     return result;
