@@ -9,7 +9,9 @@
 //   - motor: cenários dourados G1–G4, escalonador FIFO (A4.2), invariantes 1–9
 //     e fuzz (§2, §4–§6);
 //   - histórico e edição: G5, G6, invariante 10, cada tipo de edição, limites
-//     de runToEnd/jumpTo, fuzz de edições e tempo do passo com 100 tarefas.
+//     de runToEnd/jumpTo, fuzz de edições e tempo do passo com 100 tarefas;
+//   - Projeto B: aperiódicas/esporádicas, servidores e o estilo de cada
+//     célula do Gantt (ganttCellOf, B4).
 // Opções: --rapido reduz o fuzz para 500 sistemas; --grid imprime as grades de
 // G1, G2 e G3.
 //
@@ -2207,6 +2209,77 @@ static void testServerEngine() {
     }
 }
 
+// Etapa B4 — estilo de cada célula do Gantt (ganttCellOf, D59–D61, D63). O
+// desenho em si (QPainter) não é testado aqui; esta é a regra que decide qual
+// desenho cada tarefa recebe em cada instante.
+static void testGanttCells() {
+    // Exemplo do professor (B2-5): SS01 atende A1 e A2 em 2 CPUs em 5 e 6.
+    {
+        const std::vector<SystemSnapshot> h = runConfig(PROF_SS_TEXT);
+        const int SS = 0, A1 = 1, A2 = 2;
+        CHECK(ganttCellOf(h[5].tasks[SS]) == GanttCell::ServerRunning);     // servidor: hachura
+        CHECK(ganttCellOf(h[5].tasks[A1]) == GanttCell::AperiodicRunning);  // aperiódica: borda tracejada
+        CHECK(ganttCellOf(h[5].tasks[A2]) == GanttCell::AperiodicRunning);
+        CHECK(ganttCellOf(h[10].tasks[A2]) == GanttCell::Ready);  // presa ao SS sem capacidade: pronta, como no A
+        CHECK(ganttCellOf(h[10].tasks[SS]) == GanttCell::None);   // servidor dormente: nada
+        CHECK(ganttCellOf(h[0].tasks[A1]) == GanttCell::None);    // ainda não chegou
+        // Coerência com o painel de CPUs: em todo instante, servidor
+        // "executando" tem pelo menos uma CPU com aperiódica atendida por ele
+        // (D39), e aperiódica "executando" ocupa uma CPU.
+        bool coherent = true;
+        for (const SystemSnapshot& s : h) {
+            for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+                bool onCpuForServer = false, onCpu = false;
+                for (const CPU& c : s.cpus) {
+                    if (c.taskIndex == i) onCpu = true;
+                    if (c.taskIndex >= 0 && s.tasks[c.taskIndex].servedBy == i) onCpuForServer = true;
+                }
+                const GanttCell cell = ganttCellOf(s.tasks[i]);
+                if (cell == GanttCell::ServerRunning && !onCpuForServer) coherent = false;
+                if (cell == GanttCell::AperiodicRunning && !onCpu) coherent = false;
+            }
+        }
+        CHECK(coherent);
+    }
+    // PS (B2-2): em 10 o PS atende C; a periódica B perdeu a CPU (pronta) e,
+    // em 0, A executa como periódica comum (cor sólida, igual ao A).
+    {
+        const std::vector<SystemSnapshot> h = runConfig(
+            "RM;2;1\nPS01;808000;0;2;10;10\nA;FF0000;0;8;20;20\nB;0000FF;0;16;40;40\nC;00AA00;10;2;0\nD;AA00AA;24;1;0\n");
+        const int PS = 0, A = 1, B = 2, C = 3;
+        CHECK(ganttCellOf(h[0].tasks[A]) == GanttCell::Running);
+        CHECK(ganttCellOf(h[0].tasks[PS]) == GanttCell::None);  // sem pedido: dormente
+        CHECK(ganttCellOf(h[10].tasks[PS]) == GanttCell::ServerRunning);
+        CHECK(ganttCellOf(h[10].tasks[C]) == GanttCell::AperiodicRunning);
+        CHECK(ganttCellOf(h[10].tasks[B]) == GanttCell::Ready);
+    }
+    // Sem servidor (B1-1): a aperiódica concorre direto (R1) e mesmo assim tem
+    // o estilo de aperiódica ao executar (D60); a periódica continua sólida.
+    {
+        const std::vector<SystemSnapshot> h = runConfig("RM;2;1\n1;FF0000;0;2;5;5\nA;00FF00;0;4;0\n");
+        const int T1 = 0, A = 1;
+        CHECK(ganttCellOf(h[0].tasks[T1]) == GanttCell::Running);
+        CHECK(ganttCellOf(h[0].tasks[A]) == GanttCell::Ready);
+        CHECK(ganttCellOf(h[2].tasks[A]) == GanttCell::AperiodicRunning);
+        CHECK(ganttCellOf(h[2].tasks[T1]) == GanttCell::None);  // dormente até 5
+    }
+    // Suspensa e terminada valem para qualquer tipo (D61): o estado do A decide.
+    {
+        Task t;
+        t.kind = TaskKind::Aperiodic;
+        t.state = TaskState::Suspended;
+        CHECK(ganttCellOf(t) == GanttCell::Suspended);
+        t.state = TaskState::Terminated;
+        CHECK(ganttCellOf(t) == GanttCell::None);
+        t.kind = TaskKind::Periodic;
+        t.server = ServerType::DS;
+        t.state = TaskState::Suspended;
+        CHECK(ganttCellOf(t) == GanttCell::Suspended);
+        t.state = TaskState::Ready;
+        CHECK(ganttCellOf(t) == GanttCell::Ready);
+    }
+}
+
 // Edição e histórico com servidores (A1.5.2, A3.4, D48).
 static void testServerEdits() {
     // Edições sem sentido para servidor: recusadas com o motivo.
@@ -2412,6 +2485,7 @@ int main(int argc, char* argv[]) {
     testAperiodicEdits();
     testAperiodicFuzz(quick ? 100 : 1000);
     testServerEngine();
+    testGanttCells();
     testServerEdits();
     testServerFuzz(quick ? 100 : 1000);
 

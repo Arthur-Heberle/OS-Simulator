@@ -12,9 +12,10 @@
 // copiado por valor no histórico (D16). Alterações neste arquivo são
 // combinadas com a dupla antes.
 //
-// Requisitos: A1.2, A1.3, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3, B2,
-// B2.1, B2.2.
-// Decisões: D1, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37, D39–D47.
+// Requisitos: A1.2, A1.3, A2.1, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3,
+// B2, B2.1, B2.2, B4.
+// Decisões: D1, D2, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37, D39–D47,
+// D59–D61, D63.
 // =============================================================================
 #pragma once
 
@@ -252,6 +253,35 @@ inline bool usesAperiodicQueue(const Task& t, bool serverPresent) {
 inline bool isCandidate(const Task& t, bool serverPresent) {
     return !t.ignored && !usesAperiodicQueue(t, serverPresent) && t.server != ServerType::BS &&
            (t.state == TaskState::Ready || t.state == TaskState::Running);
+}
+
+// Estilo de uma célula do Gantt (tarefa × instante) [A2.1, B4] (D2, D59–D61).
+// A regra "estado -> estilo" fica aqui, sem Qt, para o sim_tests poder testá-la
+// (D63); o desenho de cada estilo está em GanttRenderer.cpp (drawBar).
+enum class GanttCell {
+    None,              // fora do sistema (NotArrived, Dormant, Terminated): nada (D2)
+    Ready,             // pronta: retângulo branco, a "ausência de cor" [A2.1]
+    Running,           // periódica executando: cor sólida + "CPUk" [A2.1]
+    ServerRunning,     // servidor atendendo aperiódica(s): hachura na cor dele [B4] (D59)
+    AperiodicRunning,  // aperiódica/esporádica executando: cor + borda tracejada grossa + "CPUk" [B4] (D60)
+    Suspended          // suspensa: preto pontilhado [A2.1]
+};
+
+// Estilo da tarefa no instante. Só o estado "executando" muda com o tipo
+// (B4 pede para distinguir quando o servidor e quando a aperiódica executam);
+// pronta, suspensa e fora do sistema ficam iguais ao Projeto A para qualquer
+// tipo, para não criar um segundo significado para o mesmo desenho (D61).
+// A aperiódica tem o estilo próprio com ou sem servidor no sistema (D60).
+inline GanttCell ganttCellOf(const Task& t) {
+    switch (t.state) {
+        case TaskState::Ready:     return GanttCell::Ready;
+        case TaskState::Suspended: return GanttCell::Suspended;
+        case TaskState::Running:
+            if (isServer(t)) return GanttCell::ServerRunning;
+            if (isAperiodicKind(t)) return GanttCell::AperiodicRunning;
+            return GanttCell::Running;
+        default:                   return GanttCell::None;
+    }
 }
 
 // Ordem natural de ids, usada no eixo Y do Gantt [A2.5] e nas tabelas (D4).
