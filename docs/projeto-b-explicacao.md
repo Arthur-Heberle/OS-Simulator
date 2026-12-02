@@ -4,7 +4,7 @@
 
 ## Índice
 1. [Etapa B1 — Tarefas aperiódicas e esporádicas](#etapa-b1--tarefas-aperiódicas-e-esporádicas)
-2. Etapa B2 — Servidores *(a fazer)*
+2. [Etapa B2 — Servidores (BS, PS, DS, SS)](#etapa-b2--servidores-bs-ps-ds-ss)
 3. Etapa B3 — Teste de escalonabilidade *(a fazer)*
 4. Etapa B4 — Visualização de servidores e aperiódicas *(a fazer)*
 
@@ -99,4 +99,118 @@ O mesmo arquivo com uma linha `BS01;…;0;1;4;4` a mais muda tudo: A vai para a 
 2. **"E se a lista violar o intervalo mínimo?"** É erro na leitura, com linha, tarefa, os dois instantes, a distância e o mínimo (`parseSporadicInstants`). Fora de ordem não é erro: ordenamos e avisamos, porque o significado não muda (D31).
 3. **"As aperiódicas interferem nas periódicas?"** Depende de haver servidor, conforme a resposta do professor de 26/11/2026. Sem servidor, elas concorrem direto, como ele mandou. Com servidor, elas vão para uma fila separada, `aperiodicQueue`, e as periódicas ficam idênticas. Isso é provado pelo cenário B1-5 e pelo fuzz, que compara com o sistema sem aperiódicas.
 4. **"No RM, qual a prioridade de uma aperiódica, se ela não tem período?"** Pergunta em aberto Q-B4. Adotamos o prazo relativo, como no deadline monotonic, e sem prazo ela tem a menor prioridade. Está num único ponto, `rmKey`, e trocar a regra é mudar uma linha.
-5. **"Por que a simulação não trava se as aperiódicas esperam um servidor que ainda não existe?"** Porque o `stalled` reconhece esse caso (D38), e o `runToEnd` para com uma mensagem dizendo quem ficou esperando e por quê.
+5. **"Por que a simulação não trava se as aperiódicas esperam um servidor que ainda não existe?"** Porque o `stalled` reconhece esse caso (D38), e o `runToEnd` para com uma mensagem dizendo quem ficou esperando e por quê. *(No B2 os servidores passaram a executar; o `stalled` agora cobre o servidor suspenso com aperiódica presa, D48.)*
+
+---
+
+## Etapa B2 — Servidores (BS, PS, DS, SS)
+
+### 1. O que o enunciado pede
+- **B1.1** — as aperiódicas/esporádicas são executadas por **um dos servidores** do capítulo, escolhido pelo usuário.
+- **B2** — o usuário declara servidores como tarefas periódicas; o tipo vem do prefixo do id (`BSxx`, `PSxx`, `DSxx`, `SSxx`; maiúsculas e minúsculas tanto faz).
+- **B2.1** — os outros campos da linha mantêm o significado e definem o comportamento do servidor, conforme o §2.8 do capítulo.
+- **B2.2** — todos os servidores usam a **mesma fila** de aperiódicas prontas; a tarefa que um servidor retira sai da fila e os outros não a veem mais.
+
+**Respostas do professor usadas** (`docs/respostas-professor-b.md`):
+- **R2** — sem servidor, a aperiódica concorre direto (já era o B1).
+- **R3** — BS exatamente como no capítulo: não tem capacidade e só executa quando nenhuma periódica quer a CPU.
+- **R4** — no EDF o servidor é uma periódica comum: prazo absoluto = ativação + prazo.
+- **R5** — a aperiódica retirada fica **presa** ao servidor até terminar.
+- **R6** — ordem da fila: por prazo absoluto quem tem prazo, FIFO quem não tem.
+- **R7/R8** — a capacidade é **global**: um servidor com capacidade c e k aperiódicas usa até min(k, c) CPUs ao mesmo tempo, e cada CPU gasta 1 por tick. Vale para PS, DS e SS (Q-B6, decidida pela equipe).
+- **R9** — SS: o intervalo ativo começa quando há pedido **e** capacidade, e a reposição é em início + T_s.
+
+### 2. O que foi feito (arquivos e funções)
+- `Model.h` — campos novos no TCB: `serverBudget` (capacidade restante), `servedBy` (índice do servidor que prendeu a aperiódica), `ssIntervalStart`, `ssConsumed`, `ssReplenishments` (SS). Funções `isServer`, `usesBudget`, `initialBudget`; `hasServer` ignora servidor terminado; `isCandidate` exclui o BS.
+- `Simulator.cpp` — seção "Servidores (Etapa B2)": `updateServers` (capacidade, reposição, intervalo do SS, chegada e fim do BS), `serverWork` (fila de um servidor em ordem R6), `serverCanFinish` (Q-B9), `releaseHeldAperiodics`. `releaseActivations` reativa PS/DS/SS; `chooseTasks` expande o servidor em aperiódicas (struct `Slot`); `dispatch` faz a retirada exclusiva; `runOneTick` gasta a capacidade; `stalled` foi generalizado; recusas de edição.
+- `Parser.cpp` — o aviso diz como os campos do servidor foram lidos ("capacidade 2 (campo duracao) e período 10"); no BS avisa que eles não limitam nada.
+- `GanttRenderer.cpp` / `MainWindow.cpp` — sem telas nem colunas novas: a dica do Gantt e as colunas que já existiam ("Restante", "Observação", CPU) passam a mostrar "capacidade X de C" e "atendida pelo servidor X".
+
+### 3. Como funciona, passo a passo
+Ordem do instante (design §6): conclusões → ativações → **servidores** → perdas de prazo → escalonador → escolha → despacho.
+
+1. **Representação (D39).** A CPU executa a **própria aperiódica** (`cpus[c].taskIndex` = aperiódica) e a aperiódica guarda quem a atende (`servedBy`). O servidor fica `Running` **sem CPU própria** (`cpu = -1`) enquanto alguma aperiódica dele executa. Assim, por CPU e por tick, o snapshot diz "o servidor X executa a aperiódica Y".
+2. **Escalonador sem mudança (A4.2).** RM/EDF ordenam o servidor como uma periódica comum (pelo período ou pelo prazo da ativação). Quem "abre" o servidor em aperiódicas é o mecanismo (`chooseTasks`): na vez dele, ocupa até min(k, c) CPUs.
+3. **Retirada exclusiva (D41).** A aperiódica livre é retirada no despacho pelo servidor que chega primeiro na ordem do escalonador; a partir daí `servedBy` fica preenchido, ela sai da `aperiodicQueue` e só esse servidor a executa, mesmo que fique sem capacidade (R5).
+4. **Estados do servidor (D46).** `Ready` = tem capacidade e trabalho mas ficou sem CPU; `Running` = executa por pelo menos uma aperiódica; `Dormant` = sem trabalho ou sem capacidade. O servidor não perde prazo: o prazo só ordena o EDF.
+5. **Política de cada tipo** (em `updateServers`):
+
+| Tipo | Na ativação (a cada T) | Durante o período |
+|---|---|---|
+| BS | não tem ativações nem capacidade | usa só as CPUs que sobraram, uma aperiódica por CPU (Q-B10) |
+| PS | capacidade = C | sem pedido pendente, a capacidade vai a 0 (na ativação ou quando a fila esvazia) |
+| DS | capacidade = C (não acumula) | preservada; atende na hora em que a aperiódica chega |
+| SS | não repõe nada | intervalo abre com pedido e capacidade, fecha sem pedido ou sem capacidade; repõe o consumido em início + T |
+
+#### BS — Fig. 2.14 (`A(4,10)`, `B(8,20)`, C chega em 5, D em 12, duração 1)
+| t | 0–3 | 4–9 | 10–13 | 14–15 | 16 | 17 | 18 |
+|---|---|---|---|---|---|---|---|
+| CPU | A | B | A | B | C (BS) | D (BS) | — |
+| fila | — | C desde 5 | C, D desde 12 | C, D | D | — | BS termina |
+
+C responde em 12 e D em 6; A e B são idênticas ao sistema sem servidor.
+
+#### PS — Fig. 2.15 ×2 (`PS(C=2,T=10)`, `A(8,20)`, `B(16,40)`, C chega em 10 com 2, D em 24 com 1)
+| t | 0 | 8 | 10 | 11 | 12 | 20 | 24 | 30 | 31 |
+|---|---|---|---|---|---|---|---|---|---|
+| executa | A | B | C | C | B | A | A | D | B |
+| capacidade | 0 (sem pedido) | 0 | 2 | 1 | 0 | 0 (sem pedido) | 0 (D espera) | 2 | 0 (fila vazia: perde 1) |
+
+D responde em 7: chega quando o PS já entregou a capacidade.
+
+#### DS — Fig. 2.16 ×2 (mesmo sistema com DS)
+| t | 0 | 9 | 10 | 11 | 12 | 20 | 24 | 25 | 30 |
+|---|---|---|---|---|---|---|---|---|---|
+| executa | A | B | C | C | B | A | D (preempta A) | A | B |
+| capacidade | 2 | 2 (preservada) | 2 | 1 | 0 | 2 | 2 | 1 | 2 (não 3) |
+
+D responde em 1.
+
+#### SS — Fig. 2.17 ×2 (`A(2,10)` > `SS(C=5,T=20)` > `B(12,28)`, C chega em 9 com 2, D em 16 com 2)
+| t | 9 | 10–11 | 12 | 13 | 16–17 | 18 | 29 | 36 |
+|---|---|---|---|---|---|---|---|---|
+| executa | C | A (preempta C) | C | B | D | B | — | — |
+| capacidade | 5 | 4 | 4 | 3 | 3, 2 | 1 | 3 (+2) | 5 (+2) |
+| intervalo / reposições | abre em 9 | continua aberto | — | fecha: (29, 2) | abre em 16 | fecha: (36, 2) | aplicada | aplicada |
+
+#### Exemplo do professor (`RM;1;2`, `SS01(C=5,T=10)`, A1 e A2 chegam em 5 com duração 3)
+| t | 5 | 6 | 7 | 8 | 15 | 16 |
+|---|---|---|---|---|---|---|
+| CPU1 / CPU2 | A1 / A2 | A1 / A2 | A1 / — | — | — / A2 | — |
+| capacidade | 5 | 3 | 1 (só uma CPU) | 0: fecha, (15, 5) | 5 | 4: fecha, (25, 1) |
+
+Em 7, A2 perde a CPU ("espera o servidor SS01") mas continua presa ao SS (R5); termina em 16.
+
+### 4. Decisões e justificativas (D39–D48)
+- **D39** — a CPU executa a aperiódica e o servidor fica `Running` sem CPU: com capacidade global, um servidor pode estar em várias CPUs, e `Task.cpu` só guarda uma.
+- **D40** — min(k, c) CPUs por servidor, feito no mecanismo (`chooseTasks`), não na política: RM e EDF ficam iguais (A4.2).
+- **D41** — a retirada acontece no despacho, pela ordem do escalonador (BS por último): retirar na chegada deixaria um servidor sem capacidade prender uma aperiódica que outro atenderia já.
+- **D42** — BS sem capacidade nem ativações; ignora duração/período/prazo com aviso (R3).
+- **D43** — PS perde a capacidade sempre que não há pedido, verificado depois das chegadas do instante (Fig. 2.15).
+- **D44** — DS volta ao máximo a cada período, sem acumular (Fig. 2.16).
+- **D45** — SS pela R9; no instante: fecha o intervalo → aplica reposições → abre; reposição limitada a C.
+- **D46** — PS/DS/SS: cada ativação substitui a anterior, gera `Arrival` (reposição) e nunca gera perda de prazo.
+- **D47** — fim do servidor (Q-B9) num ponto só, `serverCanFinish`; `hasServer` ignora servidor terminado (R2).
+- **D48** — edições sem sentido recusadas com o motivo (`SetRemaining`/`ActivateNow` em servidor; `SetDuration`/`SetPeriod`/`SetDeadline` no BS); remover um servidor solta as aperiódicas presas; `stalled` reconhece servidor suspenso.
+
+### 5. Perguntas em aberto
+- **Q-B9** — quando o servidor termina? Padrão: ≥ 10 ativações e nenhuma aperiódica pendente ou futura (`// PERGUNTA EM ABERTO Q-B9` em `serverCanFinish`).
+- **Q-B10** — BS com várias CPUs: uma aperiódica por CPU que sobrou.
+- **Q-B7** — capacidade fracionária: com tempo inteiro, num tick executam só tantas aperiódicas quanto a capacidade permite (R8).
+- **Q-B1** — mutex, inversão de prioridade, impasse e E/S: **decidido pela equipe (02/12/2026) não implementar**, porque nenhum requisito do B os detalha nem define formato; confirmar com o professor. Os campos-gancho do `Model.h` ficam.
+
+### 6. Testes adicionados (`simulador/tests.cpp`)
+- `testServerEngine` — B2-1 a B2-7: BS (Fig. 2.14), PS, DS e SS (versões ×2 do capítulo), o exemplo do professor, a retirada exclusiva com DS01/DS02 (A presa ao DS01 mesmo com o DS02 livre) e o servidor no EDF (R4). Conferem grade, capacidade por instante, reposições do SS, preempções e términos.
+- `testServerEdits` — recusas com motivo, mudança de capacidade, remoção de servidor (a aperiódica volta a concorrer direto), servidor criado durante a simulação, servidor suspenso (`stalled`) e ida e volta no histórico.
+- `testServerFuzz` — 1000 sistemas aleatórios com 1–3 servidores de tipos sorteados: invariantes 1–14 (capacidade em [0, C], ninguém em duas CPUs, aperiódica só executa dentro de servidor), tudo termina, conservação do SS e determinismo.
+- Revisados: P13 (avisos), B1-5 (o BS agora executa A e E) e o fuzz B1. Detalhes em `docs/testes.md` §7c.
+
+### 7. Como explicar na defesa
+1. **"Onde está o servidor no Gantt e no estado?"** A CPU mostra a aperiódica que executa (`cpus[c].taskIndex`) e a aperiódica diz qual servidor a atende (`servedBy`). O servidor fica `Running` sem CPU própria porque, com a capacidade global (R7), ele pode estar em duas CPUs ao mesmo tempo.
+2. **"O RM e o EDF mudaram para entender servidores?"** Não. Para eles o servidor é uma periódica comum (R4). Quem transforma o servidor em aperiódicas é o `chooseTasks`, no motor: na vez dele ocupa até min(k, c) CPUs. Isso mantém a separação política × mecanismo do A4.2.
+3. **"Como dois servidores não pegam a mesma aperiódica?"** Retirada exclusiva no despacho: o primeiro servidor na ordem de prioridade preenche `servedBy`; a aperiódica sai da fila e os outros não a veem (B2.2, R5). O cenário B2-6 prova: A continua presa ao DS01 mesmo com o DS02 com capacidade livre.
+4. **"Qual a diferença entre PS e DS?"** O PS entrega a capacidade quando não tem pedido; o DS a guarda até o fim do período. No mesmo sistema, a aperiódica D responde em 7 no PS e em 1 no DS (B2-2 × B2-3).
+5. **"Como o SS sabe quando repor?"** Pela R9: o intervalo abre quando há pedido e capacidade, fecha quando acaba um dos dois, e o consumido volta em início + T. No exemplo do professor: abre em 5, fecha em 8 com 5 consumidos, repõe 5 em 15.
+6. **"E o BS, com várias CPUs?"** Ele não é candidato do escalonador: depois que todas as candidatas pegaram CPU, o BS ocupa as que sobraram, uma aperiódica por CPU (Q-B10). Por isso as periódicas ficam idênticas ao sistema sem BS (B2-1 e fuzz).
+7. **"Quando o servidor termina?"** Pergunta em aberto Q-B9: depois de 10 ativações e sem aperiódica pendente ou futura. Está num único ponto, `serverCanFinish`.
+8. **"E mutex, inversão de prioridade e impasse?"** Decidimos não implementar (Q-B1): nenhum requisito do B os detalha nem define formato no arquivo. Os ganchos do modelo continuam lá, e vamos confirmar com o professor.
