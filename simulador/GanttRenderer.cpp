@@ -65,19 +65,8 @@ QFont smallFont() {
     return font;
 }
 
-// Desenho de uma célula (tarefa x instante) (D2).
-enum class Cell { None, Ready, Running, Suspended };
-
-// Converte o estado da tarefa na célula desenhada no instante: executando (cor),
-// pronta (contorno), suspensa (preto pontilhado) ou nada [A2.1].
-Cell cellOf(const Task& task) {
-    switch (task.state) {
-        case TaskState::Ready:     return Cell::Ready;
-        case TaskState::Running:   return Cell::Running;
-        case TaskState::Suspended: return Cell::Suspended;
-        default:                   return Cell::None;  // fora do sistema: nada (como no livro)
-    }
-}
+// O estilo de cada célula (tarefa x instante) vem de ganttCellOf (Model.h,
+// D63): a regra fica no núcleo, sem Qt, para ser testada pelo sim_tests.
 
 // Cor da tarefa (RRGGBB do arquivo, A2.1).
 QColor taskColor(const Task& task) {
@@ -214,40 +203,82 @@ void drawDots(QPainter& p, const QRectF& r) {
     }
 }
 
-// Hachura diagonal cinza (CPU desligada, A1.2/D11), recortada à mão no retângulo.
-void drawHatch(QPainter& p, const QRectF& r) {
-    p.setPen(QPen(CPU_OFF_COLOR, 1));
+// Hachura diagonal recortada à mão no retângulo, linha a linha (e não com
+// padrão de pincel), para sair igual no PNG e no SVG. Padrão: a da CPU
+// desligada (A1.2/D11), cinza, fina, em "/". O servidor executando (B4, D59)
+// usa a cor dele, linhas grossas e o sentido "\" ('mirrored'), para não ser
+// confundido com a CPU desligada.
+void drawHatch(QPainter& p, const QRectF& r, const QColor& color = CPU_OFF_COLOR, double lineWidth = 1,
+               double gap = 6, bool mirrored = false) {
+    p.save();
+    if (mirrored) {
+        // Espelha na horizontal em torno do centro do retângulo: o retângulo
+        // cai sobre si mesmo, então o recorte abaixo continua valendo e "/" vira "\".
+        p.translate(r.center().x(), 0);
+        p.scale(-1, 1);
+        p.translate(-r.center().x(), 0);
+    }
+    p.setPen(QPen(color, lineWidth));
     const double h = r.height();
-    for (double d = -h; d < r.width(); d += 6) {
+    for (double d = -h; d < r.width(); d += gap) {
         double x1 = r.left() + d, y1 = r.bottom();
         double x2 = r.left() + d + h, y2 = r.top();
         if (x1 < r.left()) { y1 -= (r.left() - x1); x1 = r.left(); }
         if (x2 > r.right()) { y2 += (x2 - r.right()); x2 = r.right(); }
         if (x2 > x1) p.drawLine(QPointF(x1, y1), QPointF(x2, y2));
     }
+    p.restore();
 }
 
-// Barra de um trecho contínuo no mesmo estado, no estilo do livro: contorno
-// preto; executando = cor sólida com "CPUk"; pronta = branco; suspensa = pontos.
-void drawBar(QPainter& p, const QRectF& r, Cell cell, const QColor& color, const QString& label) {
+// O rótulo cabe dentro da barra (fonte pequena e 2 px de folga de cada lado)?
+bool labelFits(const QString& label, const QRectF& r) {
+    return QFontMetricsF(smallFont()).horizontalAdvance(label) + 4 <= r.width();
+}
+
+// Barra de um trecho contínuo no mesmo estilo (GanttCell, D63), no estilo do
+// livro com contorno preto: periódica executando = cor sólida com "CPUk";
+// aperiódica/esporádica executando = cor sólida com borda preta grossa
+// tracejada (B4, D60); servidor executando = hachura na cor do servidor (B4,
+// D59); pronta = branco; suspensa = pontos pretos [A2.1].
+void drawBar(QPainter& p, const QRectF& r, GanttCell cell, const QColor& color, const QString& label) {
     const QPen outline(Qt::black, 1.2);
-    if (cell == Cell::Running) {
+    if (cell == GanttCell::Running || cell == GanttCell::AperiodicRunning) {
         p.setPen(outline);
         p.setBrush(color);
         p.drawRect(r);
-        if (!label.isEmpty()) {
+        if (cell == GanttCell::AperiodicRunning) {
+            // A borda tracejada grossa é a única diferença da aperiódica: o
+            // preenchimento continua sólido na cor dela, como pede o A2.1.
+            // Primeiro uma borda branca contínua e por cima os traços pretos:
+            // as falhas do tracejado ficam brancas e o padrão aparece mesmo
+            // numa cor escura (num fundo escuro, traço preto sumiria).
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Qt::white, 2.4));
+            p.drawRect(r);
+            p.setPen(QPen(Qt::black, 2.4, Qt::DashLine));
+            p.drawRect(r);
+        }
+        if (!label.isEmpty() && labelFits(label, r)) {
             p.setFont(smallFont());
-            if (QFontMetricsF(smallFont()).horizontalAdvance(label) + 4 <= r.width()) {
-                p.setPen(textColorOn(color));
-                p.drawText(r, Qt::AlignCenter, label);
-            }
+            p.setPen(textColorOn(color));
+            p.drawText(r, Qt::AlignCenter, label);
             p.setFont(chartFont());
         }
-    } else if (cell == Cell::Ready) {
+    } else if (cell == GanttCell::ServerRunning) {
+        // Fundo branco + hachura "\" na cor do servidor: "executa, mas por meio
+        // das aperiódicas", sem CPU própria (D39).
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::white);
+        p.drawRect(r);
+        drawHatch(p, r, color, 2.0, 5, true);
+        p.setPen(outline);
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(r);
+    } else if (cell == GanttCell::Ready) {
         p.setPen(outline);
         p.setBrush(Qt::white);
         p.drawRect(r);
-    } else if (cell == Cell::Suspended) {
+    } else if (cell == GanttCell::Suspended) {
         p.setPen(Qt::NoPen);
         p.setBrush(Qt::white);
         p.drawRect(r);
@@ -285,15 +316,22 @@ QString occurrenceName(OccurrenceType type) {
 
 // Itens da legenda, na ordem em que aparecem.
 struct LegendItem {
-    int kind;  // 0..3 = estados (executando, pronta, suspensa, CPU desligada); 4 = ícone; 5 = instante atual
+    // 0..3 = estados (executando, pronta, suspensa, CPU desligada); 4 = ícone;
+    // 5 = instante atual; 6 = servidor executando; 7 = aperiódica executando (B4)
+    int kind;
     OccurrenceType type;
     QString text;
 };
 // Itens da legenda [RG3]: os estados das células e um ícone por tipo de
-// ocorrência. Montada uma vez e usada pela tela e pelas imagens.
+// ocorrência. Montada uma vez e usada pela tela e pelas imagens. Os dois
+// estilos do B4 vêm logo depois de "Executando", para os modos de execução
+// ficarem juntos, e aparecem sempre, mesmo sem servidor no arquivo (D64).
 const std::vector<LegendItem>& legendItems() {
     static const std::vector<LegendItem> items = {
         {0, OccurrenceType::Dispatch, QStringLiteral("Executando (cor da tarefa; CPUk = processador)")},
+        {6, OccurrenceType::Dispatch, QStringLiteral("Servidor executando (hachura na cor do servidor)")},
+        {7, OccurrenceType::Dispatch,
+         QStringLiteral("Aperiódica/esporádica executando (borda tracejada; nas CPUs: tarefa (servidor))")},
         {1, OccurrenceType::Dispatch, QStringLiteral("Pronta (sem cor)")},
         {2, OccurrenceType::Dispatch, QStringLiteral("Suspensa (preto pontilhado)")},
         {3, OccurrenceType::Dispatch, QStringLiteral("CPU desligada")},
@@ -452,9 +490,13 @@ void GanttRenderer::paintLegend(QPainter& p, const QRectF& area) {
         const QRectF sample(box.left(), box.top() + 2, LEGEND_SAMPLE, LEGEND_ROW - 4);
         const QRectF bar(sample.left(), sample.top() + 4, sample.width(), sample.height() - 8);
         switch (items[i].kind) {
-            case 0: drawBar(p, bar, Cell::Running, QColor(70, 120, 210), QString()); break;
-            case 1: drawBar(p, bar, Cell::Ready, Qt::white, QString()); break;
-            case 2: drawBar(p, bar, Cell::Suspended, Qt::black, QString()); break;
+            // As amostras de execução usam a mesma cor: a diferença que a
+            // legenda ensina é só o padrão (sólido, hachura, borda tracejada).
+            case 0: drawBar(p, bar, GanttCell::Running, QColor(70, 120, 210), QString()); break;
+            case 6: drawBar(p, bar, GanttCell::ServerRunning, QColor(70, 120, 210), QString()); break;
+            case 7: drawBar(p, bar, GanttCell::AperiodicRunning, QColor(70, 120, 210), QString()); break;
+            case 1: drawBar(p, bar, GanttCell::Ready, Qt::white, QString()); break;
+            case 2: drawBar(p, bar, GanttCell::Suspended, Qt::black, QString()); break;
             case 3:
                 p.setPen(QPen(CPU_OFF_COLOR, 1));
                 p.setBrush(Qt::NoBrush);
@@ -542,30 +584,31 @@ void GanttRenderer::paint(QPainter& p, const QRectF& visible, const std::vector<
         }
     }
 
-    // --- Barras das tarefas: cada trecho contínuo no mesmo estado é um retângulo.
+    // --- Barras das tarefas: cada trecho contínuo no mesmo estilo é um retângulo.
     for (int r = 0; r < static_cast<int>(L.taskRows.size()); ++r) {
         const int i = L.taskRows[r];
         const double top = rowTop(L.tasksTop, r, rh);
-        Cell runCell = Cell::None;
+        GanttCell runCell = GanttCell::None;
         int runCpu = -1;
         std::string runColor;
         Tick runStart = t0;
         auto flush = [&](Tick end) {
-            if (runCell != Cell::None && end > runStart) {
+            if (runCell != GanttCell::None && end > runStart) {
                 const Task& at = history[runStart].tasks[i];
                 // Servidor executando não ocupa CPU própria (cpu = -1, D39): a
-                // barra fica sem rótulo; a CPU aparece na linha da aperiódica.
+                // barra hachurada fica sem rótulo; a CPU aparece na linha da
+                // aperiódica que ele atende (D59).
                 drawBar(p, barRect(L.xOf(runStart), L.xOf(end), top, rh), runCell, taskColor(at),
-                        runCell == Cell::Running && runCpu >= 0 ? QStringLiteral("CPU%1").arg(runCpu + 1) : QString());
+                        runCpu >= 0 ? QStringLiteral("CPU%1").arg(runCpu + 1) : QString());
             }
         };
         for (Tick k = t0; k < t1 && k <= lastIndex; ++k) {
             const SystemSnapshot& s = history[k];
-            Cell cell = Cell::None;
+            GanttCell cell = GanttCell::None;
             int cpu = -1;
             std::string color;
             if (i < static_cast<int>(s.tasks.size())) {
-                cell = cellOf(s.tasks[i]);
+                cell = ganttCellOf(s.tasks[i]);
                 cpu = s.tasks[i].cpu;
                 color = s.tasks[i].color;
             }
@@ -586,6 +629,7 @@ void GanttRenderer::paint(QPainter& p, const QRectF& visible, const std::vector<
             const double top = rowTop(L.cpuTop, c, rh);
             int runKind = 0;  // 0 = não existe, 1 = desligada, 2 = executando
             int runTask = -1;
+            int runServer = -1;  // servidor que atende a aperiódica do trecho (-1 = nenhum)
             Tick runStart = t0;
             auto flush = [&](Tick end) {
                 if (runKind == 0 || end <= runStart) return;
@@ -596,21 +640,35 @@ void GanttRenderer::paint(QPainter& p, const QRectF& visible, const std::vector<
                     p.setBrush(Qt::NoBrush);
                     p.drawRect(r);
                 } else {
-                    const Task& t = history[runStart].tasks[runTask];
-                    drawBar(p, r, Cell::Running, taskColor(t), qs(t.id));
+                    // A CPU executa a própria aperiódica (D39): o mesmo estilo da
+                    // linha dela (borda tracejada) e, se couber, o servidor
+                    // entre parênteses, "A1 (SS01)"; senão só "A1" (D62).
+                    const SystemSnapshot& s = history[runStart];
+                    const Task& t = s.tasks[runTask];
+                    QString label = qs(t.id);
+                    if (runServer >= 0 && runServer < static_cast<int>(s.tasks.size())) {
+                        const QString withServer = QStringLiteral("%1 (%2)").arg(label, qs(s.tasks[runServer].id));
+                        if (labelFits(withServer, r)) label = withServer;
+                    }
+                    drawBar(p, r, isAperiodicKind(t) ? GanttCell::AperiodicRunning : GanttCell::Running,
+                            taskColor(t), label);
                 }
             };
             for (Tick k = t0; k < t1 && k <= lastIndex; ++k) {
                 const SystemSnapshot& s = history[k];
-                int kind = 0, task = -1;
+                int kind = 0, task = -1, server = -1;
                 if (c < static_cast<int>(s.cpus.size())) {
                     task = s.cpus[c].taskIndex;
                     kind = task >= 0 ? 2 : 1;
+                    if (task >= 0) server = s.tasks[task].servedBy;
                 }
-                if (kind != runKind || task != runTask) {
+                // Novo trecho se muda a tarefa ou o servidor (a próxima
+                // ocorrência de uma esporádica pode ser de outro servidor).
+                if (kind != runKind || task != runTask || server != runServer) {
                     flush(k);
                     runKind = kind;
                     runTask = task;
+                    runServer = server;
                     runStart = k;
                 }
             }

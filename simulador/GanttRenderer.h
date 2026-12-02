@@ -15,8 +15,14 @@
 // A coluna k vem de history[k] (D3): quem executa em [k, k+1) e as ocorrências
 // desenhadas em x = k.
 //
+// Projeto B [B4]: servidor executando = hachura na cor do servidor;
+// aperiódica/esporádica executando = cor sólida com borda tracejada grossa; no
+// painel de CPUs, a aperiódica aparece como "A1 (servidor)". O estilo de cada
+// célula vem de ganttCellOf (Model.h), testada sem Qt.
+//
 // Requisitos: RG3, A1.2 (CPU desligada visível), A2.1–A2.5, A4.3 (ícone de
-// sorteio). Decisões: D2, D3, D4, D11, D14, D17; design.md §10.
+// sorteio), B4. Decisões: D2, D3, D4, D11, D14, D17, D39, D59–D64;
+// design.md §10.
 // =============================================================================
 #pragma once
 
