@@ -215,6 +215,17 @@ Prof.: "Se alguma delas elas [sic] é tarefa periódica e deve ser tratadas como
 Prof.: "Isso, tudo tem que estar empacotado"
 → **Leitura da equipe:** reforça o RG5: nada pode ser instalado na máquina para rodar o simulador; tudo o que ele usa tem de ir junto. A resposta é sobre Python e **não revoga Q9**, que aceita explicitamente a pasta com `.exe` + DLLs do Qt (a pasta `dist/` já contém tudo e roda sem instalar nada). Como o aluno escreveu "binário estático" e o professor respondeu "Isso", há margem para dúvida: ver Q-A11 (§5).
 
+**Q14 — Servidores, aperiódicas sem servidor e teste com m CPUs (Projeto B)** *(canal da turma, 26/11/2026; perguntas de outro aluno)*
+A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`docs/respostas-professor-b.md`**. Em resumo:
+- sem servidor, as aperiódicas concorrem direto com as periódicas;
+- o BS segue o capítulo;
+- no EDF, o servidor é tratado como tarefa periódica comum;
+- a aperiódica fica presa ao servidor que a pegou;
+- dentro do servidor, a ordem é FIFO (ou EDF, se a aperiódica tiver prazo);
+- a capacidade do SS é global e pode ser consumida em várias CPUs ao mesmo tempo;
+- o intervalo ativo do SS começa quando há pedido pendente e capacidade;
+- o teste de escalonabilidade usa o teto do algoritmo × nº de CPUs (EDF: U ≤ m).
+
 ---
 
 ## 5. Erros, ambiguidades e perguntas em aberto
@@ -236,6 +247,10 @@ Prof.: "Isso, tudo tem que estar empacotado"
 | Q-B2 | Todos os requisitos do A continuam valendo no B? | Aberta | Sim (B é incremental) |
 | Q-B3 | B1.1: "periódicas ou esporádicas" = "aperiódicas ou esporádicas"? | Aberta | Assumir aperiódicas/esporádicas |
 | Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | Prazo relativo no lugar do período; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35) |
+| Q-B5 | Teste de escalonabilidade com m CPUs | **Respondida (Q14)** | Teto do algoritmo × m: EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1) (R10) |
+| Q-B6 | Capacidade global consumida em várias CPUs: vale só para o SS (o caso citado) ou também para PS/DS? | **Decidida pela equipe** (02/12/2026) | Vale para PS, DS e SS: o mesmo mecanismo de capacidade global para todos os servidores com capacidade (R7). Justificativa: coerência; o professor descreveu o SS como "uma tarefa" com capacidade global, e PS e DS também são tarefas periódicas com capacidade |
+| Q-B7 | Capacidade fracionária (prof.: "esgota em 2,5 u.t.") com tempo inteiro | Aberta | Num tick, só executam tantas aperiódicas quanto a capacidade restante permite (R8) |
+| Q-B8 | "Limite é 100. Todas as instâncias vão estar especificadas no arquivo": a que se refere? | Aberta | Nada muda no código até confirmar (R11) |
 | — | Qt standalone (pasta com DLLs) | **Respondida (Q9)** | Opção A (D26) |
 | — | Papel do quantum | **Respondida (Q4)** | Ler/guardar; RM/EDF ignoram |
 
