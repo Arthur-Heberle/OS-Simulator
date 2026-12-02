@@ -116,7 +116,10 @@ static std::string serializeSnapshot(const SystemSnapshot& s) {
             << " preemptions=" << t.preemptions << " migrations=" << t.migrations
             << " deadlineMisses=" << t.deadlineMisses << " basePriority=" << t.basePriority
             << " effPriority=" << t.effPriority << " blockReason=" << t.blockReason
-            << " serverBudget=" << t.serverBudget << " sporadicOffsets=";
+            << " serverBudget=" << t.serverBudget << " servedBy=" << t.servedBy
+            << " ssIntervalStart=" << t.ssIntervalStart << " ssConsumed=" << t.ssConsumed << " ssReplenishments=";
+        for (const Replenishment& r : t.ssReplenishments) out << "(" << r.at << "," << r.amount << ")";
+        out << " sporadicOffsets=";
         for (Tick offset : t.sporadicOffsets) out << offset << ",";
         out << " jobs=";
         for (const Job& j : t.jobs) {
@@ -201,8 +204,30 @@ static std::vector<std::string> checkInvariants(const std::vector<SystemSnapshot
         }
 
         // 1. Espelho tarefa <-> CPU: Running está em exatamente uma CPU e a CPU aponta para ela.
+        // Etapa B2 (D39): o servidor não ocupa CPU (cpu = -1); Running quer dizer
+        // que pelo menos uma CPU executa uma aperiódica presa a ele.
         for (int i = 0; i < taskCount; ++i) {
             const Task& t = s.tasks[i];
+            if (isServer(t)) {
+                int cpusOfServer = 0;
+                for (const CPU& cpu : s.cpus) {
+                    if (cpu.taskIndex >= 0 && cpu.taskIndex < taskCount && s.tasks[cpu.taskIndex].servedBy == i) ++cpusOfServer;
+                }
+                if (t.cpu != -1) fail(s.tick, 1, "servidor " + t.id + " com cpu própria");
+                if ((t.state == TaskState::Running) != (cpusOfServer > 0)) {
+                    fail(s.tick, 1, "servidor " + t.id + ": estado Running incoerente com as CPUs que atende");
+                }
+                // 14. Capacidade global (R7, R8): num tick, no máximo tantas CPUs
+                // quanto a capacidade restante (cada uma consome 1).
+                if (usesBudget(t) && cpusOfServer > t.serverBudget) {
+                    fail(s.tick, 14, "servidor " + t.id + " em mais CPUs que a capacidade restante");
+                }
+                // 13. Capacidade nunca negativa nem acima de C_s (duração).
+                if (usesBudget(t) && (t.serverBudget < 0 || t.serverBudget > t.duration)) {
+                    fail(s.tick, 13, "servidor " + t.id + " com capacidade fora de [0, C]");
+                }
+                continue;
+            }
             if (t.state == TaskState::Running) {
                 if (t.cpu < 0 || t.cpu >= cpuCount || s.cpus[t.cpu].taskIndex != i) {
                     fail(s.tick, 1, "tarefa " + t.id + " Running sem CPU coerente");
@@ -233,11 +258,23 @@ static std::vector<std::string> checkInvariants(const std::vector<SystemSnapshot
         }
         // 2. Conservação de trabalho: nenhuma tarefa pronta com CPU desligada.
         // A que espera na fila de aperiódicas (com servidor) não conta: só os
-        // servidores a atendem [B1.1].
+        // servidores a atendem [B1.1], e um servidor sem capacidade a deixa
+        // esperar. Servidor pronto (tem trabalho e capacidade), inclusive o
+        // BS, nunca fica sem CPU com CPU desligada (D40, D42).
         const bool serverPresent = hasServer(s.tasks);
         for (int i = 0; i < taskCount; ++i) {
-            if (someCpuOff && isCandidate(s.tasks[i], serverPresent) && s.tasks[i].state == TaskState::Ready) {
+            const bool readyServer = isServer(s.tasks[i]) && s.tasks[i].state == TaskState::Ready;
+            if (someCpuOff && s.tasks[i].state == TaskState::Ready &&
+                (readyServer || isCandidate(s.tasks[i], serverPresent))) {
                 fail(s.tick, 2, "tarefa " + s.tasks[i].id + " Ready com CPU desligada");
+            }
+        }
+        // 14. Uma aperiódica (como toda tarefa) nunca está em duas CPUs.
+        for (int c = 0; c < cpuCount; ++c) {
+            for (int d = c + 1; d < cpuCount; ++d) {
+                if (s.cpus[c].taskIndex >= 0 && s.cpus[c].taskIndex == s.cpus[d].taskIndex) {
+                    fail(s.tick, 14, "tarefa em duas CPUs");
+                }
             }
         }
 
@@ -255,24 +292,33 @@ static std::vector<std::string> checkInvariants(const std::vector<SystemSnapshot
         for (int index : s.aperiodicQueue) {
             if (index < 0 || index >= taskCount) { fail(s.tick, 11, "índice inválido na fila de aperiódicas"); continue; }
             ++inQueues[index];
-            if (!usesAperiodicQueue(s.tasks[index], serverPresent)) {
+            if (!usesAperiodicQueue(s.tasks[index], serverPresent) || s.tasks[index].servedBy != -1) {
                 fail(s.tick, 11, "tarefa " + s.tasks[index].id + " na fila de aperiódicas sem dever estar");
             }
         }
         for (int i = 0; i < taskCount; ++i) {
-            const int expected = s.tasks[i].state == TaskState::Ready ? 1 : 0;
+            // A presa a um servidor não está em fila global (B2.2): só ele a atende.
+            const bool held = s.tasks[i].servedBy >= 0 && usesAperiodicQueue(s.tasks[i], serverPresent);
+            const int expected = s.tasks[i].state == TaskState::Ready && !held ? 1 : 0;
             if (inQueues[i] != expected) fail(s.tick, 11, "tarefa " + s.tasks[i].id + " fora da fila certa");
         }
-        // 12. Não interferência [B1.1]: com servidor, aperiódica/esporádica não
-        // ocupa CPU por conta própria. No B1 nenhum servidor a executa ainda;
-        // a Etapa B2 troca esta regra por "só executa dentro de um servidor".
+        // 12. Não interferência [B1.1, B2.2]: com servidor, a aperiódica/
+        // esporádica só executa dentro de um servidor vivo, que a prendeu (R5).
         for (int i = 0; i < taskCount; ++i) {
-            if (usesAperiodicQueue(s.tasks[i], serverPresent) && s.tasks[i].state == TaskState::Running) {
-                fail(s.tick, 12, "aperiódica " + s.tasks[i].id + " executando fora de servidor");
+            const Task& t = s.tasks[i];
+            if (usesAperiodicQueue(t, serverPresent) && t.state == TaskState::Running &&
+                (t.servedBy < 0 || t.servedBy >= taskCount || s.tasks[t.servedBy].state != TaskState::Running)) {
+                fail(s.tick, 12, "aperiódica " + t.id + " executando fora de servidor");
+            }
+            if (t.servedBy >= 0 && (t.servedBy >= taskCount || !isServer(s.tasks[t.servedBy]) || !isAperiodicKind(t) ||
+                                    t.state == TaskState::Terminated ||
+                                    s.tasks[t.servedBy].state == TaskState::Terminated)) {
+                fail(s.tick, 12, "tarefa " + t.id + " presa a servidor inválido");
             }
         }
 
-        // 3. Tempo restante nunca negativo, e só quem estava Running consumiu tempo.
+        // 3. Tempo restante nunca negativo, e só quem estava Running consumiu tempo
+        // (o servidor conta os ticks em que executou alguma aperiódica, D39).
         for (int i = 0; i < taskCount; ++i) {
             const Task& t = s.tasks[i];
             for (const Job& j : t.jobs) {
@@ -702,10 +748,11 @@ static void testParserNumbers() {
     CHECK_EQ(parse("RM;2;1\n1;FF0000;-1;0;x;-2\n").errors.size(), 4u);
 }
 
-// P13 (revisto no B1): a aperiódica deixa de ser ignorada [B1.2]. BS01 com
-// período > 0 é reconhecido como servidor (D37), mas até a Etapa B2 executa
-// como periódica comum (Q12); com servidor no arquivo, a aperiódica espera na
-// fila de aperiódicas (D34), com aviso.
+// P13 (revisto no B1 e no B2): a aperiódica deixa de ser ignorada [B1.2].
+// BS01 com período > 0 é reconhecido como servidor (D37) e o aviso diz que,
+// como no capítulo, duração e período do BS não limitam nada (R3); com
+// servidor no arquivo, a aperiódica espera na fila de aperiódicas (D34).
+// PS/DS/SS: o aviso mostra a capacidade (duracao) e o período lidos [B2.1].
 static void testParserScope() {
     const ParseResult r = parse("RM;2;1\n1;FF0000;0;1;4;4\n2;00FF00;0;1;0;4\nBS01;0000FF;0;1;5;5\n");
     CHECK(r.ok());
@@ -720,7 +767,10 @@ static void testParserScope() {
     CHECK(!server.ignored);
     CHECK(server.kind == TaskKind::Periodic);
     CHECK(server.server == ServerType::BS);
-    CHECK(hasMessage(r.warnings, {"Linha 4", "'BS01'", "Background Server", "Etapa B2"}));
+    CHECK(hasMessage(r.warnings, {"Linha 4", "'BS01'", "Background Server", "não limitam nada"}));
+    const ParseResult ps = parse("RM;2;1\nPS01;FF0000;0;2;10\n");
+    CHECK(ps.config.tasks[0].server == ServerType::PS);
+    CHECK(hasMessage(ps.warnings, {"Linha 2", "'PS01'", "Polling Server", "capacidade 2", "período 10"}));
     CHECK(hasMessage(r.warnings, {"1 tarefa(s) aperiódica(s)/esporádica(s)", "(BS01)", "fila de aperiódicas"}));
 
     // Prefixo de servidor: BS/PS/DS/SS + número, sem diferenciar maiúsculas [B2, A3.3.2].
@@ -1012,6 +1062,16 @@ static std::vector<std::string> checkFinalState(const std::vector<SystemSnapshot
     for (int i = 0; i < static_cast<int>(last.tasks.size()); ++i) {
         const Task& t = last.tasks[i];
         if (t.ignored) continue;
+        if (isServer(t)) {
+            // Servidor (D46, D47): termina uma vez só, sem ocorrência pendente;
+            // o PS/DS/SS depois de pelo menos 10 ativações (Q-B9).
+            if (t.state != TaskState::Terminated || !t.jobs.empty() ||
+                countOcc(history, OccurrenceType::TaskFinished, i) != 1 ||
+                (usesBudget(t) && t.released < PERIODIC_ACTIVATION_LIMIT)) {
+                errors.push_back("estado final errado do servidor " + t.id);
+            }
+            continue;
+        }
         const int L = activationLimit(t);
         if (t.released != L || t.completed != L ||
             countOcc(history, OccurrenceType::Arrival, i) != L ||
@@ -1750,32 +1810,30 @@ static void testAperiodicEngine() {
         CHECK(occTicks(runConfig("EDF;2;1\nS;0000FF;10;1;-5;;5\n"), OccurrenceType::Arrival, 0) == V({15}));
     }
 
-    // B1-5 — COM servidor (BS01, ainda executando como periódica comum até a
-    // Etapa B2): A e E vão para a fila de aperiódicas e não executam; BS01
-    // se comporta exatamente como sozinho (não interferência, B1.1); a
-    // simulação para sem travar quando só elas restam (D38).
+    // B1-5 (revisto no B2) — COM servidor: A e E vão para a fila de
+    // aperiódicas [B1.1] e o BS01 as executa na CPU livre (R3). Em 2, E (com
+    // prazo, absoluto 7) passa à frente de A (sem prazo): EDF para quem tem
+    // prazo, FIFO para quem não tem (R6); A continua presa ao BS01 (R5). O
+    // BS01 termina em 6, quando não há mais aperiódica para ele (Q-B9).
     {
         Simulator sim = loadSim("RM;2;1\nBS01;FF0000;0;1;4;4\nA;00FF00;1;2;0\nE;0000FF;2;1;-3;5;0,3\n");
         const RunSummary r = sim.runToEnd();
         const std::vector<SystemSnapshot>& h = sim.history();
-        const int A = 1, E = 2;
-        CHECK(!r.finished);
-        CHECK_EQ(r.ticks, 37);                                  // BS01 conclui a 10ª ocorrência em 37
-        CHECK(stalled(sim.current()));
-        CHECK(r.message.find("fila de aperiódicas (A, E)") != std::string::npos);
-        CHECK(r.message.find("Etapa B2") != std::string::npos);
-        CHECK(h[1].aperiodicQueue == std::vector<int>({A}));
-        // E tem prazo (absoluto 7) e passa à frente de A, sem prazo, mesmo
-        // tendo chegado depois: EDF para quem tem prazo, FIFO para quem não tem.
-        CHECK(h[2].aperiodicQueue == std::vector<int>({E, A}));
-        CHECK(h[2].readyQueue.empty());
+        const int BS = 0, A = 1, E = 2;
+        CHECK(r.finished);
+        CHECK_EQ(r.ticks, 6);
+        CHECK_EQ(gridOf(h, 0, 7), std::string("- A E A - E -"));
         CHECK_EQ(occNote(h, 1, OccurrenceType::Arrival, A), std::string("fila de aperiódicas"));
-        CHECK_EQ(occNote(h, 5, OccurrenceType::Arrival, E), std::string("fila de aperiódicas, enfileirada"));
-        CHECK(occTicks(h, OccurrenceType::Arrival, E) == V({2, 5}));
-        CHECK(occTicks(h, OccurrenceType::DeadlineMiss, E) == V({7, 10}));  // o prazo corre na fila
-        CHECK_EQ(countOcc(h, OccurrenceType::Dispatch, A) + countOcc(h, OccurrenceType::Dispatch, E), 0);
-        CHECK(sameSchedule(h, runConfig("RM;2;1\nBS01;FF0000;0;1;4;4\n"), 1));
+        CHECK_EQ(occNote(h, 2, OccurrenceType::Dispatch, E), std::string("servidor BS01"));
+        CHECK(occTicks(h, OccurrenceType::Preemption, A) == V({2}));
+        CHECK_EQ(h[2].tasks[A].servedBy, BS);                   // presa ao BS01 (R5)
+        CHECK(h[2].aperiodicQueue.empty());                     // presa não está na fila global
+        CHECK(occTicks(h, OccurrenceType::Termination, E) == V({3, 6}));
+        CHECK(occTicks(h, OccurrenceType::Termination, A) == V({4}));
+        CHECK(occTicks(h, OccurrenceType::TaskFinished, BS) == V({6}));
+        CHECK_EQ(countOcc(h, OccurrenceType::DeadlineMiss, -1), 0);
         CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
     }
 
     // B1-6 — 2 CPUs, sem servidor, EDF: as duas aperiódicas sem prazo
@@ -1873,9 +1931,9 @@ static void testAperiodicEdits() {
 
 // Fuzz da Etapa B1: sistemas aleatórios com periódicas, aperiódicas e
 // esporádicas (instantes válidos), com e sem servidor. Verifica as
-// invariantes 1–12 em todo o histórico; sem servidor, que tudo termina com
-// o nº certo de ocorrências; com servidor, que a simulação para sozinha e as
-// periódicas não sofrem interferência [B1.1]; e o determinismo.
+// invariantes 1–14 em todo o histórico, que tudo termina com o nº certo de
+// ocorrências, que com um BS (revisto no B2) as periódicas não sofrem
+// interferência [B1.1], e o determinismo.
 static void testAperiodicFuzz(int systems) {
     uint64_t state = 26112026;
     int failures = 0;
@@ -1887,7 +1945,7 @@ static void testAperiodicFuzz(int systems) {
         const int periodicCount = fuzzRange(state, 1, 4);
         for (int i = 0; i < periodicCount; ++i) {
             const int period = fuzzRange(state, 2, 15);
-            periodic += (withServer && i == 0 ? std::string("BS1") : "T" + std::to_string(i)) + ";;" +
+            periodic += "T" + std::to_string(i) + ";;" +
                         std::to_string(fuzzRange(state, 0, 8)) + ";" + std::to_string(fuzzRange(state, 1, period)) +
                         ";" + std::to_string(period) + ";" + std::to_string(fuzzRange(state, 1, 2 * period)) + "\n";
         }
@@ -1910,19 +1968,17 @@ static void testAperiodicFuzz(int systems) {
                          ";" + deadline + ";" + offsets + "\n";
             }
         }
-        const std::string text = header + periodic + extra;
+        // Com servidor (Etapa B2): um BS depois das periódicas; ele só usa CPU
+        // que sobra, então as periódicas não podem mudar [B1.1] (R3).
+        const std::string text = header + periodic + (withServer ? "BS1;;0;1;5;5\n" : "") + extra;
 
         Simulator sim = loadSim(text);
         const RunSummary r = sim.runToEnd();
         std::vector<std::string> problems = checkInvariants(sim.history());
-        if (withServer) {
-            if (r.finished || !stalled(sim.current())) problems.push_back("com servidor: não parou por 'stalled'");
-            if (!sameSchedule(sim.history(), runConfig(header + periodic), periodicCount)) {
-                problems.push_back("com servidor: as periódicas sofreram interferência");
-            }
-        } else {
-            if (!r.finished) problems.push_back("sem servidor: não terminou");
-            for (const std::string& p : checkFinalState(sim.history())) problems.push_back(p);
+        if (!r.finished) problems.push_back("não terminou");
+        for (const std::string& p : checkFinalState(sim.history())) problems.push_back(p);
+        if (withServer && !sameSchedule(sim.history(), runConfig(header + periodic), periodicCount)) {
+            problems.push_back("com BS: as periódicas sofreram interferência");
         }
         if (n % 10 == 0) {
             Simulator again = loadSim(text);
@@ -1937,6 +1993,375 @@ static void testAperiodicFuzz(int systems) {
     }
     CHECK_EQ(failures, 0);
     std::cout << "  (fuzz B1: " << systems << " sistemas com aperiódicas/esporádicas)\n";
+}
+
+// -----------------------------------------------------------------------------
+// Etapa B2 — servidores BS, PS, DS e SS [B2, B2.1, B2.2] (docs/testes.md §7c)
+// -----------------------------------------------------------------------------
+
+// Capacidade restante do servidor 'i' no instante k (depois de processá-lo).
+static Tick budgetAt(const std::vector<SystemSnapshot>& h, Tick k, int i) {
+    return h[static_cast<std::size_t>(k)].tasks[static_cast<std::size_t>(i)].serverBudget;
+}
+
+// Reposições pendentes do SS 'i' no instante k, como "(29,2)(36,2)".
+static std::string replenishmentsAt(const std::vector<SystemSnapshot>& h, Tick k, int i) {
+    std::string out;
+    for (const Replenishment& r : h[static_cast<std::size_t>(k)].tasks[static_cast<std::size_t>(i)].ssReplenishments) {
+        out += "(" + std::to_string(r.at) + "," + std::to_string(r.amount) + ")";
+    }
+    return out;
+}
+
+// Exemplo do professor (canal da turma, 26/11/2026): SS com capacidade 5 e
+// período 10, 2 CPUs, duas aperiódicas de duração 3 chegando em 5.
+static const std::string PROF_SS_TEXT = "RM;1;2\nSS01;808000;0;5;10;10\nA1;FF0000;5;3;0\nA2;0000FF;5;3;0\n";
+
+// Cenários calculados à mão: versões x2 dos exemplos do capítulo (§2.8.1,
+// docs/projeto-b-teoria.md) e o exemplo do professor.
+static void testServerEngine() {
+    using V = std::vector<Tick>;
+
+    // B2-1 — BS (Fig. 2.14): A(4,10) e B(8,20) pelo RM; C chega em 5 e D em
+    // 12, duração 1. O BS só usa a CPU quando nenhuma periódica a quer (R3):
+    // C e D executam no fim, em 16 e 17. As periódicas não mudam [B1.1].
+    {
+        const std::string periodic = "RM;2;1\nA;FF0000;0;4;10;10\nB;0000FF;0;8;20;20\n";
+        const std::vector<SystemSnapshot> h =
+            runConfig(periodic + "C;00AA00;5;1;0\nD;AA00AA;12;1;0\nBS01;808000;0;1;100;100\n");
+        const int C = 2, D = 3, BS = 4;
+        CHECK_EQ(gridOf(h, 0, 20), std::string("A A A A B B B B B B A A A A B B C D - -"));
+        CHECK(occTicks(h, OccurrenceType::Termination, C) == V({17}));   // resposta 12
+        CHECK(occTicks(h, OccurrenceType::Termination, D) == V({18}));   // resposta 6
+        CHECK_EQ(h[16].tasks[C].servedBy, BS);
+        CHECK(h[16].tasks[BS].state == TaskState::Running);
+        CHECK(h[12].aperiodicQueue == std::vector<int>({C, D}));         // FIFO (R6)
+        CHECK(occTicks(h, OccurrenceType::TaskFinished, BS) == V({18})); // nada mais a atender (Q-B9)
+        CHECK_EQ(budgetAt(h, 16, BS), 0);                                // BS não tem capacidade
+        CHECK(sameSchedule(h, runConfig(periodic), 2));
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-2 — PS (Fig. 2.15 x2): PS(C=2, T=10) > A(8,20) > B(16,40); C chega em
+    // 10 (dur. 2), D em 24 (dur. 1). Em 0 e 20 não há aperiódica: o PS perde a
+    // capacidade. D chega com capacidade 0 e espera a ativação de 30. Em 31 a
+    // fila esvazia e a sobra (1) é perdida.
+    {
+        const std::vector<SystemSnapshot> h = runConfig(
+            "RM;2;1\nPS01;808000;0;2;10;10\nA;FF0000;0;8;20;20\nB;0000FF;0;16;40;40\nC;00AA00;10;2;0\nD;AA00AA;24;1;0\n");
+        const int PS = 0, B = 2, C = 3, D = 4;
+        CHECK_EQ(gridOf(h, 0, 40),
+                 std::string("A A A A A A A A B B C C B B B B B B B B A A A A A A A A B B D B B B B - - - - -"));
+        CHECK_EQ(budgetAt(h, 0, PS), 0);                     // ativação sem pedido: perde tudo
+        CHECK(h[0].tasks[PS].state == TaskState::Dormant);
+        CHECK_EQ(budgetAt(h, 10, PS), 2);
+        CHECK_EQ(budgetAt(h, 11, PS), 1);
+        CHECK_EQ(budgetAt(h, 12, PS), 0);
+        CHECK_EQ(budgetAt(h, 24, PS), 0);
+        CHECK(h[24].aperiodicQueue == std::vector<int>({D}));  // D espera a próxima ativação
+        CHECK_EQ(h[24].tasks[D].servedBy, -1);
+        CHECK_EQ(budgetAt(h, 30, PS), 2);
+        CHECK_EQ(budgetAt(h, 31, PS), 0);                    // fila vazia no meio do período: perde 1
+        CHECK_EQ(h[30].tasks[D].servedBy, PS);
+        // B perde a CPU para o PS (C em 10, D em 30) e para A (20).
+        const V preemptB = occTicks(h, OccurrenceType::Preemption, B);
+        CHECK(preemptB.size() >= 3 && V(preemptB.begin(), preemptB.begin() + 3) == V({10, 20, 30}));
+        CHECK(occTicks(h, OccurrenceType::Termination, C) == V({12}));
+        CHECK(occTicks(h, OccurrenceType::Termination, D) == V({31}));  // resposta 7
+        const V arrivalsPs = occTicks(h, OccurrenceType::Arrival, PS);  // reposição a cada ativação
+        CHECK(arrivalsPs.size() >= 4 && V(arrivalsPs.begin(), arrivalsPs.begin() + 4) == V({0, 10, 20, 30}));
+        CHECK_EQ(countOcc(h, OccurrenceType::DeadlineMiss, PS), 0);  // servidor não "perde prazo" (D46)
+        CHECK(occTicks(h, OccurrenceType::TaskFinished, PS) == V({100}));  // 10 ativações e nada pendente
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-3 — DS (Fig. 2.16 x2): mesmo sistema com DS. Sem aperiódica em 0, a
+    // capacidade é preservada; D chega em 24 e é atendida na hora,
+    // preemptando A (resposta 1, contra 7 no PS). Em 30 a capacidade volta ao
+    // máximo 2, sem acumular (1 + 2 = 3 seria errado).
+    {
+        const std::vector<SystemSnapshot> h = runConfig(
+            "RM;2;1\nDS01;808000;0;2;10;10\nA;FF0000;0;8;20;20\nB;0000FF;0;16;40;40\nC;00AA00;10;2;0\nD;AA00AA;24;1;0\n");
+        const int DS = 0, A = 1, D = 4;
+        CHECK_EQ(gridOf(h, 0, 40),
+                 std::string("A A A A A A A A B B C C B B B B B B B B A A A A D A A A A B B B B B B - - - - -"));
+        CHECK_EQ(budgetAt(h, 0, DS), 2);                     // preservada
+        CHECK_EQ(budgetAt(h, 9, DS), 2);
+        CHECK_EQ(budgetAt(h, 11, DS), 1);
+        CHECK_EQ(budgetAt(h, 12, DS), 0);
+        CHECK_EQ(budgetAt(h, 20, DS), 2);
+        CHECK_EQ(budgetAt(h, 25, DS), 1);
+        CHECK_EQ(budgetAt(h, 29, DS), 1);
+        CHECK_EQ(budgetAt(h, 30, DS), 2);                    // volta ao máximo, sem acumular
+        CHECK(occTicks(h, OccurrenceType::Preemption, A) == V({24}));
+        CHECK(occTicks(h, OccurrenceType::Termination, D) == V({25}));
+        CHECK_EQ(countOccIn(h, OccurrenceType::DeadlineMiss, -1, 0, 40), 0);
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-4 — SS (Fig. 2.17 x2): A(2,10) > SS(C=5, T=20) > B(12,28); C chega em
+    // 9 (dur. 2), D em 16 (dur. 2). O intervalo ativo começa em 9 (pedido e
+    // capacidade, R9) e não fecha quando A preempta C em 10; fecha em 13
+    // (fila vazia) e agenda +2 em 9 + 20 = 29. D: intervalo [16, 18) e +2 em 36.
+    {
+        const std::vector<SystemSnapshot> h = runConfig(
+            "RM;2;1\nA;FF0000;0;2;10;10\nSS01;808000;0;5;20;20\nB;0000FF;0;12;28;28\nC;00AA00;9;2;0\nD;AA00AA;16;2;0\n");
+        const int SS = 1, C = 3, D = 4;
+        CHECK_EQ(gridOf(h, 0, 28), std::string("A A B B B B B B B C A A C B B B D D B B A A - - - - - -"));
+        CHECK_EQ(budgetAt(h, 9, SS), 5);
+        CHECK_EQ(budgetAt(h, 10, SS), 4);
+        CHECK_EQ(budgetAt(h, 13, SS), 3);
+        CHECK_EQ(budgetAt(h, 18, SS), 1);
+        CHECK_EQ(budgetAt(h, 28, SS), 1);
+        CHECK_EQ(budgetAt(h, 29, SS), 3);                    // reposição de C no instante certo
+        CHECK_EQ(budgetAt(h, 35, SS), 3);
+        CHECK_EQ(budgetAt(h, 36, SS), 5);                    // reposição de D
+        CHECK_EQ(h[8].tasks[SS].ssIntervalStart, -1);        // A executou em 0 sem pedido: nada agendado
+        CHECK_EQ(h[10].tasks[SS].ssIntervalStart, 9);        // a preempção por A não fecha o intervalo
+        CHECK_EQ(h[13].tasks[SS].ssIntervalStart, -1);
+        CHECK_EQ(replenishmentsAt(h, 13, SS), std::string("(29,2)"));
+        CHECK_EQ(replenishmentsAt(h, 18, SS), std::string("(29,2)(36,2)"));
+        CHECK_EQ(replenishmentsAt(h, 36, SS), std::string(""));
+        CHECK(occTicks(h, OccurrenceType::Preemption, C) == V({10}));
+        CHECK(occTicks(h, OccurrenceType::Termination, C) == V({13}));   // resposta 4
+        CHECK(occTicks(h, OccurrenceType::Termination, D) == V({18}));   // resposta 2
+        CHECK_EQ(countOccIn(h, OccurrenceType::DeadlineMiss, -1, 0, 40), 0);
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-5 — exemplo do professor (R7–R9): as duas aperiódicas executam em
+    // paralelo em 5 e 6 (consumo 4); em 7 a capacidade (1) só dá para uma, A1
+    // (FIFO), que termina em 8; A2 fica presa ao SS (R5) e espera a reposição
+    // de 15 (início do intervalo 5 + 10), quando termina, em 16.
+    {
+        const std::vector<SystemSnapshot> h = runConfig(PROF_SS_TEXT);
+        const int SS = 0, A1 = 1, A2 = 2;
+        CHECK_EQ(taskOn(h, 5, 0) + taskOn(h, 5, 1), std::string("A1A2"));
+        CHECK_EQ(taskOn(h, 6, 0) + taskOn(h, 6, 1), std::string("A1A2"));
+        CHECK_EQ(taskOn(h, 7, 0) + taskOn(h, 7, 1), std::string("A1-"));
+        CHECK_EQ(gridOf(h, 0, 16), std::string("- - - - - A1 A1 A1 - - - - - - - -"));
+        CHECK_EQ(gridOf(h, 1, 17), std::string("- - - - - A2 A2 - - - - - - - - A2 -"));
+        CHECK_EQ(budgetAt(h, 5, SS), 5);
+        CHECK_EQ(budgetAt(h, 6, SS), 3);
+        CHECK_EQ(budgetAt(h, 7, SS), 1);
+        CHECK_EQ(budgetAt(h, 8, SS), 0);
+        CHECK_EQ(budgetAt(h, 14, SS), 0);
+        CHECK_EQ(budgetAt(h, 15, SS), 5);
+        CHECK_EQ(budgetAt(h, 16, SS), 4);
+        CHECK_EQ(budgetAt(h, 25, SS), 5);
+        CHECK_EQ(h[5].tasks[SS].ssIntervalStart, 5);
+        CHECK_EQ(h[8].tasks[SS].ssIntervalStart, -1);        // fecha: capacidade acabou
+        CHECK_EQ(replenishmentsAt(h, 8, SS), std::string("(15,5)"));
+        CHECK_EQ(replenishmentsAt(h, 16, SS), std::string("(25,1)"));
+        CHECK(occTicks(h, OccurrenceType::Preemption, A2) == V({7}));
+        CHECK_EQ(occNote(h, 7, OccurrenceType::Preemption, A2), std::string("espera o servidor SS01"));
+        CHECK_EQ(h[10].tasks[A2].servedBy, SS);              // presa ao SS durante a espera (R5)
+        CHECK(h[10].tasks[A2].state == TaskState::Ready);
+        CHECK(h[10].tasks[SS].state == TaskState::Dormant);  // sem capacidade: não disputa CPU
+        CHECK(occTicks(h, OccurrenceType::Termination, A1) == V({8}));
+        CHECK(occTicks(h, OccurrenceType::Termination, A2) == V({16}));
+        CHECK_EQ(h.back().tick, 100);                        // SS: 10 ativações e nada pendente (Q-B9)
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-6 — retirada exclusiva com 2 servidores [B2.2] (D41): DS01 (C=1,
+    // T=10) é mais prioritário e retira A; DS02 (C=3, T=20) retira B. Em 1 o
+    // DS01 fica sem capacidade e A continua presa a ele (R5): mesmo com o
+    // DS02 ocioso e com capacidade 1 a partir de 2, A só volta em 10.
+    {
+        const std::vector<SystemSnapshot> h =
+            runConfig("RM;1;2\nDS01;808000;0;1;10;10\nDS02;008080;0;3;20;20\nA;FF0000;0;2;0\nB;0000FF;0;2;0\n");
+        const int DS1 = 0, DS2 = 1, A = 2, B = 3;
+        CHECK_EQ(h[0].tasks[A].servedBy, DS1);
+        CHECK_EQ(h[0].tasks[B].servedBy, DS2);
+        CHECK(occTicks(h, OccurrenceType::Preemption, A) == V({1}));
+        CHECK(occTicks(h, OccurrenceType::Termination, B) == V({2}));
+        CHECK_EQ(budgetAt(h, 5, DS2), 1);
+        CHECK(h[5].tasks[DS2].state == TaskState::Dormant);
+        CHECK_EQ(h[5].tasks[A].servedBy, DS1);
+        CHECK(h[5].aperiodicQueue.empty());
+        CHECK_EQ(taskOn(h, 5, 0) + taskOn(h, 5, 1), std::string("--"));
+        CHECK(occTicks(h, OccurrenceType::Termination, A) == V({11}));
+        bool onlyDs1 = true;  // A nunca executou pelo DS02
+        for (const SystemSnapshot& s : h) {
+            if (s.tasks[A].state == TaskState::Running && s.tasks[A].servedBy != DS1) onlyDs1 = false;
+        }
+        CHECK(onlyDs1);
+        CHECK(noViolations(checkInvariants(h)));
+        CHECK(noViolations(checkFinalState(h)));
+    }
+
+    // B2-7 — servidor no EDF é tarefa periódica comum (R4): prazo absoluto =
+    // ativação + prazo. DS01 com prazo 3 passa à frente de T1 (prazo 5) no
+    // EDF; no RM vale o período (10 > 5) e T1 vem antes.
+    {
+        const std::string tasks = "T1;FF0000;0;2;5;5\nDS01;808000;0;1;10;3\nA;00AA00;0;1;0\n";
+        CHECK_EQ(gridOf(runConfig("EDF;1;1\n" + tasks), 0, 4), std::string("A T1 T1 -"));
+        CHECK_EQ(gridOf(runConfig("RM;1;1\n" + tasks), 0, 4), std::string("T1 T1 A -"));
+        CHECK_EQ(runConfig("EDF;1;1\n" + tasks)[0].tasks[1].jobs.front().absDeadline, 3);
+    }
+}
+
+// Edição e histórico com servidores (A1.5.2, A3.4, D48).
+static void testServerEdits() {
+    // Edições sem sentido para servidor: recusadas com o motivo.
+    Simulator prof = loadSim(PROF_SS_TEXT);
+    stepTo(prof, 8);
+    expectRefused(prof, makeEdit(EditKind::SetRemaining, 0, 1), "não tem tempo de execução");
+    expectRefused(prof, makeEdit(EditKind::ActivateNow, 0), "repõe a capacidade");
+    Simulator bs = loadSim("RM;2;1\nA;FF0000;0;4;10;10\nC;00AA00;5;1;0\nBS01;808000;0;1;100;100\n");
+    expectRefused(bs, makeEdit(EditKind::SetPeriod, 2, 7), "Background Server");
+    expectRefused(bs, makeEdit(EditKind::SetDuration, 2, 7), "Background Server");
+
+    // Capacidade nunca acima do novo C: duração 2 no instante 5 do exemplo do professor.
+    Simulator cap = loadSim(PROF_SS_TEXT);
+    stepTo(cap, 5);
+    CHECK(cap.applyEdit(makeEdit(EditKind::SetDuration, 0, 2)).ok);
+    CHECK_EQ(cap.current().tasks[0].serverBudget, 2);
+    CHECK(cap.runToEnd().finished);
+    CHECK(noViolations(checkInvariants(cap.history())));
+
+    // Remover o único servidor com A2 presa a ele (R2): A2 fica livre e passa
+    // a concorrer direto pela CPU; termina em 11.
+    Simulator rem = loadSim(PROF_SS_TEXT);
+    stepTo(rem, 10);
+    CHECK(rem.applyEdit(makeEdit(EditKind::Remove, 0)).ok);
+    CHECK_EQ(rem.current().tasks[2].servedBy, -1);
+    CHECK(rem.current().tasks[2].state == TaskState::Running);
+    CHECK(rem.runToEnd().finished);
+    CHECK(occTicks(rem.history(), OccurrenceType::Termination, 2) == std::vector<Tick>({11}));
+    CHECK(noViolations(checkInvariants(rem.history())));
+
+    // AddTask de servidor durante a simulação: a aperiódica que concorria
+    // direto passa a ser atendida por ele, no mesmo instante.
+    Simulator add = loadSim("RM;2;1\n1;FF0000;0;1;4;4\nA;00AA00;0;6;0\n");
+    stepTo(add, 2);
+    Edit ps = makeEdit(EditKind::AddTask);
+    ps.newTask.id = "PS01";
+    ps.newTask.arrival = 2;
+    ps.newTask.duration = 1;
+    ps.newTask.period = 4;
+    CHECK(add.applyEdit(ps).ok);
+    CHECK(add.current().tasks[2].server == ServerType::PS);
+    CHECK_EQ(add.current().tasks[1].servedBy, 2);
+    CHECK(add.runToEnd().finished);
+    CHECK(noViolations(checkInvariants(add.history())));
+    CHECK(noViolations(checkFinalState(add.history())));
+
+    // Servidor suspenso com aperiódica presa: runToEnd para com o motivo,
+    // depois das 10 ativações dele (D48).
+    Simulator susp = loadSim(PROF_SS_TEXT);
+    stepTo(susp, 8);
+    CHECK(susp.applyEdit(makeEdit(EditKind::Suspend, 0)).ok);
+    const RunSummary stop = susp.runToEnd();
+    CHECK(!stop.finished);
+    CHECK(stalled(susp.current()));
+    CHECK(stop.message.find("suspensas (SS01)") != std::string::npos);
+    CHECK(stop.message.find("A2") != std::string::npos);
+    CHECK(noViolations(checkInvariants(susp.history())));
+
+    // Retroceder/avançar com os campos novos (cópia por valor, invariante 10).
+    Simulator nav = loadSim(PROF_SS_TEXT);
+    for (int i = 0; i < 20; ++i) nav.stepForward();
+    const std::string first = fingerprint(nav);
+    for (int i = 0; i < 20; ++i) nav.stepBack();
+    for (int i = 0; i < 20; ++i) nav.stepForward();
+    CHECK(fingerprint(nav) == first);
+    const std::vector<SystemSnapshot> direct = runConfig(PROF_SS_TEXT);
+    bool same = true;
+    for (std::size_t k = 0; k <= 20; ++k) same = same && serializeSnapshot(nav.history()[k]) == serializeSnapshot(direct[k]);
+    CHECK(same);
+}
+
+// Fuzz da Etapa B2: sistemas aleatórios com periódicas, 1 a 3 servidores de
+// tipos sorteados e aperiódicas/esporádicas. Verifica as invariantes 1–14
+// (capacidade nunca negativa nem acima de C, aperiódica nunca em duas CPUs,
+// só executa dentro de servidor), que tudo termina (nada trava), a
+// conservação da capacidade do SS (restante + reposições agendadas +
+// consumo do intervalo aberto = C), a não interferência quando só há BS e o
+// determinismo.
+static void testServerFuzz(int systems) {
+    uint64_t state = 2122026;
+    int failures = 0;
+    static const char* const prefixes[] = {"BS", "PS", "DS", "SS"};
+    for (int n = 0; n < systems && failures == 0; ++n) {
+        std::string header = std::string(fuzzRange(state, 0, 1) ? "EDF" : "RM") + ";2;" +
+                             std::to_string(fuzzRange(state, 1, 3)) + "\n";
+        std::string periodic;
+        const int periodicCount = fuzzRange(state, 0, 3);
+        for (int i = 0; i < periodicCount; ++i) {
+            const int period = fuzzRange(state, 3, 15);
+            periodic += "T" + std::to_string(i) + ";;" + std::to_string(fuzzRange(state, 0, 5)) + ";" +
+                        std::to_string(fuzzRange(state, 1, period / 2 + 1)) + ";" + std::to_string(period) + "\n";
+        }
+        std::string servers;
+        bool onlyBs = true;
+        for (int i = fuzzRange(state, 1, 3); i > 0; --i) {
+            const int type = fuzzRange(state, 0, 3);
+            onlyBs = onlyBs && type == 0;
+            const int capacity = fuzzRange(state, 1, 4);
+            const int period = fuzzRange(state, capacity, 12);
+            servers += std::string(prefixes[type]) + std::to_string(i) + ";;" + std::to_string(fuzzRange(state, 0, 5)) +
+                       ";" + std::to_string(capacity) + ";" + std::to_string(period) + ";" +
+                       std::to_string(fuzzRange(state, 1, period)) + "\n";
+        }
+        std::string extra;
+        for (int i = fuzzRange(state, 1, 5); i > 0; --i) {
+            const std::string deadline = fuzzRange(state, 0, 1) ? "0" : std::to_string(fuzzRange(state, 1, 15));
+            const std::string arrival = std::to_string(fuzzRange(state, 0, 25));
+            const std::string duration = std::to_string(fuzzRange(state, 1, 6));
+            if (fuzzRange(state, 0, 1)) {
+                extra += "A" + std::to_string(i) + ";;" + arrival + ";" + duration + ";0;" + deadline + "\n";
+            } else {
+                const int gap = fuzzRange(state, 1, 6);
+                std::string offsets;
+                Tick at = fuzzRange(state, 0, 10);
+                for (int k = fuzzRange(state, 1, 3); k > 0; --k) {
+                    offsets += (offsets.empty() ? "" : ",") + std::to_string(at);
+                    at += gap + fuzzRange(state, 0, 4);
+                }
+                extra += "S" + std::to_string(i) + ";;" + arrival + ";" + duration + ";-" + std::to_string(gap) +
+                         ";" + deadline + ";" + offsets + "\n";
+            }
+        }
+        const std::string text = header + periodic + servers + extra;
+
+        Simulator sim = loadSim(text);
+        const RunSummary r = sim.runToEnd(100000);
+        std::vector<std::string> problems = checkInvariants(sim.history());
+        if (!r.finished) problems.push_back("não terminou: " + r.message);
+        for (const std::string& p : checkFinalState(sim.history())) problems.push_back(p);
+        for (const SystemSnapshot& s : sim.history()) {
+            for (const Task& t : s.tasks) {
+                if (t.server != ServerType::SS || t.state == TaskState::Terminated) continue;
+                Tick total = t.serverBudget + t.ssConsumed;
+                for (const Replenishment& rep : t.ssReplenishments) total += rep.amount;
+                if (total != t.duration) {
+                    problems.push_back("instante " + std::to_string(s.tick) + ": capacidade do " + t.id + " não se conserva");
+                }
+            }
+        }
+        if (onlyBs && periodicCount > 0 && !sameSchedule(sim.history(), runConfig(header + periodic), periodicCount)) {
+            problems.push_back("só BS: as periódicas sofreram interferência");
+        }
+        if (n % 10 == 0) {
+            Simulator again = loadSim(text);
+            again.runToEnd(100000);
+            if (fingerprint(again) != fingerprint(sim)) problems.push_back("invariante 9: históricos diferentes");
+        }
+        if (!problems.empty()) {
+            ++failures;
+            std::cerr << "  fuzz B2: sistema " << n << " falhou:\n" << text;
+            for (std::size_t k = 0; k < problems.size() && k < 5; ++k) std::cerr << "    " << problems[k] << "\n";
+        }
+    }
+    CHECK_EQ(failures, 0);
+    std::cout << "  (fuzz B2: " << systems << " sistemas com servidores)\n";
 }
 
 // Executa todos os testes e imprime o placar "N checks, M falhas".
@@ -1986,6 +2411,9 @@ int main(int argc, char* argv[]) {
     testAperiodicEngine();
     testAperiodicEdits();
     testAperiodicFuzz(quick ? 100 : 1000);
+    testServerEngine();
+    testServerEdits();
+    testServerFuzz(quick ? 100 : 1000);
 
     std::cout << g_checks << " checks, " << g_fails << " falhas\n";
     return g_fails == 0 ? 0 : 1;
