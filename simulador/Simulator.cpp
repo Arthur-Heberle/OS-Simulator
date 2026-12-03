@@ -1059,6 +1059,8 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         // com o algoritmo e o nº de CPUs deste instante. Recusada: nada muda e
         // a mensagem traz U antes, U com ela e o teto [A3.4, A5]. Aceita: a
         // mesma conta vai como aviso, para o usuário ver a avaliação.
+        // PERGUNTA EM ABERTO Q-B12: o teste roda também nas outras edições?
+        // Padrão adotado (D56): não; só aqui, quando uma tarefa entra.
         const Admission verdict = admit(s.algorithm, static_cast<int>(s.cpus.size()),
                                         systemUtilization(s.tasks), added);
         if (!verdict.accepted) return refuse(verdict.message);

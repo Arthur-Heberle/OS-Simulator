@@ -90,13 +90,14 @@
 
 ### B3 — Teste de escalonabilidade
 O enunciado escreve "escalabilidade".
-- [ ] O teste roda antes de qualquer tarefa ser aceita e incluída no sistema.
-- [ ] O teste também avalia tarefas criadas durante a execução.
-- [ ] O teste considera tarefas periódicas.
-- [ ] O teste considera tarefas aperiódicas.
-- [ ] O teste considera tarefas esporádicas.
-- [ ] O teste considera os servidores.
-- [ ] Uma tarefa recusada pelo teste é reportada ao usuário com o motivo.
+Teto pela resposta do professor (R10): EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1) (D49–D58).
+- [x] O teste roda antes de qualquer tarefa ser aceita e incluída no sistema. *(na carga, tarefa a tarefa na ordem do arquivo, D49; B3-1 a B3-7)*
+- [x] O teste também avalia tarefas criadas durante a execução. *(`AddTask`, D54; B3-8)*
+- [x] O teste considera tarefas periódicas. *(C/T; B3-1 a B3-3)*
+- [x] O teste considera tarefas aperiódicas. *(avaliadas e aceitas sem somar em U: Q-B11, D51; B3-6, B3-8)*
+- [x] O teste considera tarefas esporádicas. *(sem servidor C/\|periodo\|, com servidor não somam, D50; B3-5)*
+- [x] O teste considera os servidores. *(PS/DS/SS como C_s/T_s; o BS não entra, R3; B3-4)*
+- [x] Uma tarefa recusada pelo teste é reportada ao usuário com o motivo. *(aviso da carga com U antes, U com a tarefa e o teto; `ignoredReason`; mensagem do `EditResult`, D57; B3-1, B3-8)*
 
 ### B4 — Visualização
 - [ ] O Gantt mostra claramente quando um servidor está executando.
@@ -114,3 +115,5 @@ O enunciado escreve "escalabilidade".
 - [ ] Os eventos da `lista_eventos` além das ocorrências esporádicas (mutex, E/S, envio/recebimento) entram no B? Em que formato?
 - [ ] Quando um servidor termina? Padrão: depois de ≥ 10 ativações e sem aperiódica/esporádica pendente ou futura (Q-B9, D47).
 - [ ] BS com várias CPUs executa uma aperiódica por CPU livre? (Q-B10, D42)
+- [ ] Como o teste avalia as aperiódicas? Padrão: aceitas sem somar em U (Q-B11, D51).
+- [ ] O teste roda também em edições que não criam tarefa (duração, período, CPUs, algoritmo)? Padrão: não (Q-B12, D56).
