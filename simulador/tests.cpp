@@ -10,8 +10,9 @@
 //     e fuzz (§2, §4–§6);
 //   - histórico e edição: G5, G6, invariante 10, cada tipo de edição, limites
 //     de runToEnd/jumpTo, fuzz de edições e tempo do passo com 100 tarefas;
-//   - Projeto B: aperiódicas/esporádicas, servidores e o estilo de cada
-//     célula do Gantt (ganttCellOf, B4).
+//   - Projeto B: aperiódicas/esporádicas (B1), servidores (B2), teste de
+//     escalonabilidade (B3, §7d: testAdmission e testAdmissionEdits) e o estilo
+//     de cada célula do Gantt (B4, §7e: ganttCellOf).
 // Opções: --rapido reduz o fuzz para 500 sistemas; --grid imprime as grades de
 // G1, G2 e G3.
 //
@@ -19,14 +20,16 @@
 // primeiro erro: conta e mostra todas as falhas. O programa devolve código
 // diferente de 0 se alguma falhar.
 //
-// Requisitos: RG6 (comentários), A4.2 (núcleo separado da interface).
-// Decisões: D22 (sim_tests liga só no simcore), D23 (arquivo único de testes).
+// Requisitos: RG6 (comentários), A4.2 (núcleo separado da interface), B3.
+// Decisões: D22 (sim_tests liga só no simcore), D23 (arquivo único de testes),
+// D58 (cenários do motor montados sem o teste de escalonabilidade).
 //
 // Rodar: cmake --build build && build\sim_tests.exe   (Linux: ./build/sim_tests)
 // =============================================================================
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -980,10 +983,14 @@ static void testParserRobustness() {
 // Executa a configuração do instante 0 até o fim com makeNext em laço, sem a
 // classe Simulator, para testar as regras isoladas. 'maxTicks' impede que um
 // defeito deixe o teste rodando para sempre.
+// Monta o sistema com readConfig, sem o teste de escalonabilidade [B3] (D58):
+// os cenários do motor (G2, as figuras do capítulo, o fuzz) perdem prazo ou
+// passam do teto de propósito, para testar o escalonamento em sobrecarga. O
+// teste de admissão tem os próprios cenários (testAdmission*).
 static std::vector<SystemSnapshot> runConfig(const std::string& text, uint64_t seed = 1,
                                              Tick maxTicks = 100000) {
     std::vector<SystemSnapshot> history;
-    ParseResult parsed = parser::parseConfig(text);
+    ParseResult parsed = parser::readConfig(text);
     if (!parsed.ok()) {
         ++g_checks;
         ++g_fails;
@@ -993,6 +1000,16 @@ static std::vector<SystemSnapshot> runConfig(const std::string& text, uint64_t s
     }
     parsed.config.seed = seed;
     history.push_back(initState(parsed.config));
+    while (!finished(history.back()) && history.back().tick < maxTicks) {
+        history.push_back(makeNext(history.back()));
+    }
+    return history;
+}
+
+// Executa uma Config já lida (ex.: por parseConfig, com o teste de
+// escalonabilidade aplicado) do instante 0 até o fim, como runConfig.
+static std::vector<SystemSnapshot> runConfigParsed(const Config& config, Tick maxTicks = 100000) {
+    std::vector<SystemSnapshot> history{initState(config)};
     while (!finished(history.back()) && history.back().tick < maxTicks) {
         history.push_back(makeNext(history.back()));
     }
@@ -1298,10 +1315,11 @@ static void testFuzz(int systems) {
 // Histórico, navegação e edição (docs/testes.md G5, G6, invariante 10)
 // -----------------------------------------------------------------------------
 
-// Carrega um texto de configuração num Simulator novo.
+// Carrega um texto de configuração num Simulator novo, sem o teste de
+// escalonabilidade (readConfig, D58), como runConfig.
 static Simulator loadSim(const std::string& text) {
     Simulator sim;
-    ParseResult parsed = parser::parseConfig(text);
+    ParseResult parsed = parser::readConfig(text);
     CHECK(parsed.ok());
     CHECK(sim.load(parsed.config));
     return sim;
@@ -1526,6 +1544,10 @@ static void testEditKinds() {
     CHECK(noViolations(checkInvariants(m.history())));
 
     // AddTask: mesmas validações do parser; ingresso no passado é recusado.
+    // Revisto no B3: até o B2 a tarefa nova era (1, 5), mas com ela o G1 (RM)
+    // teria U = 1/4 + 2/6 + 1/5 = 0,7833 > 3(2^(1/3) − 1) = 0,7798 e o teste
+    // de escalonabilidade a recusa (D54). Agora a recusa é conferida e a
+    // tarefa aceita é (1, 10): U = 0,6833.
     Simulator n = loadSim(G1_TEXT);
     stepTo(n, 3);
     Edit add = makeEdit(EditKind::AddTask);
@@ -1533,11 +1555,13 @@ static void testEditKinds() {
     add.newTask.arrival = 3;
     add.newTask.duration = 1;
     add.newTask.period = 5;
+    expectRefused(n, add, "U com a tarefa = 0,7833 > teto RM");
+    add.newTask.period = 10;
     CHECK(n.applyEdit(add).ok);
     CHECK_EQ(n.current().tasks.size(), 3u);
     CHECK(n.current().tasks[2].state == TaskState::Running);   // ingresso = agora: já executa
     CHECK(!n.current().tasks[2].color.empty());                // cor automática (D17)
-    CHECK_EQ(n.current().tasks[2].deadline, 5);                // prazo padrão = período (D8)
+    CHECK_EQ(n.current().tasks[2].deadline, 10);               // prazo padrão = período (D8)
     add.newTask.id = "4";
     add.newTask.arrival = 1;
     expectRefused(n, add, "passado");
@@ -1872,9 +1896,12 @@ static void testAperiodicEdits() {
     n.stepForward();
     CHECK(n.current().tasks[2].state == TaskState::Terminated);
 
-    // AddTask de esporádica no instante 3 do G1: ingresso 5, |período| 2,
-    // instantes 0 e 2 => prontas em 5 e 7; prazo padrão 2 (D33), chave RM 2.
-    // Grade 3..9: "- 1 S 2 S 1 2"; S preempta T2 em 7 (prioridade maior).
+    // AddTask de esporádica no instante 3 do G1: ingresso 5, |período| 6,
+    // prazo 2 (chave RM 2, Q-B4), instantes 0 e 9 => prontas em 5 e 14.
+    // Revisto no B3: até o B2 era |período| 2 com instantes 0 e 2, mas sem
+    // servidor a esporádica entra no teste como C/|periodo| (D50) e 1/2 levaria
+    // U a 1,0833 > 0,7798: recusada. Com |período| 6, U = 0,75 <= 0,7798.
+    // Grade 3..15: "- 1 S 2 2 1 - - - 1 2 S 2": S preempta T2 em 14.
     Simulator sp = loadSim(G1_TEXT);
     stepTo(sp, 3);
     Edit s = makeEdit(EditKind::AddTask);
@@ -1883,6 +1910,10 @@ static void testAperiodicEdits() {
     s.newTask.duration = 1;
     s.newTask.period = -2;
     s.newTask.rawEvents = "0,2";
+    expectRefused(sp, s, "esporádica sem servidor: C/|periodo| = 1/2 = 0,5000");
+    s.newTask.period = -6;
+    s.newTask.deadline = 2;
+    s.newTask.rawEvents = "0,9";
     CHECK(sp.applyEdit(s).ok);
     const int S = 2;
     CHECK(sp.current().tasks[S].kind == TaskKind::Sporadic);
@@ -1895,17 +1926,18 @@ static void testAperiodicEdits() {
     CHECK(sp.runToEnd().finished);
     const std::vector<SystemSnapshot>& h = sp.history();
     std::string grid;
-    for (Tick k = 3; k < 10; ++k) grid += (grid.empty() ? "" : " ") + taskOn(h, k, 0);
-    CHECK_EQ(grid, std::string("- 1 S 2 S 1 2"));
-    CHECK(occTicks(h, OccurrenceType::Preemption, T2) == V({7}));
-    CHECK(occTicks(h, OccurrenceType::Termination, S) == V({6, 8}));
-    CHECK(occTicks(h, OccurrenceType::TaskFinished, S) == V({8}));
+    for (Tick k = 3; k < 16; ++k) grid += (grid.empty() ? "" : " ") + taskOn(h, k, 0);
+    CHECK_EQ(grid, std::string("- 1 S 2 2 1 - - - 1 2 S 2"));
+    CHECK(occTicks(h, OccurrenceType::Preemption, T2) == V({14}));
+    CHECK(occTicks(h, OccurrenceType::Termination, S) == V({6, 15}));
+    CHECK(occTicks(h, OccurrenceType::TaskFinished, S) == V({15}));
     CHECK_EQ(countOcc(h, OccurrenceType::DeadlineMiss, -1), 0);
     CHECK(noViolations(checkInvariants(h)));
     CHECK(sp.jumpTo(6).message.empty());                      // S dormente entre as ocorrências
     expectRefused(sp, makeEdit(EditKind::ActivateNow, S), "não podem ser antecipadas");
 
-    // AddTask de esporádica que viola o intervalo mínimo: recusada pelo parser.
+    // AddTask de esporádica que viola o intervalo mínimo: recusada pelo parser
+    // (antes do teste de escalonabilidade).
     Simulator bad = loadSim(G1_TEXT);
     s.newTask.rawEvents = "0,1";
     expectRefused(bad, s, "intervalo mínimo");
@@ -2437,6 +2469,192 @@ static void testServerFuzz(int systems) {
     std::cout << "  (fuzz B2: " << systems << " sistemas com servidores)\n";
 }
 
+// -----------------------------------------------------------------------------
+// Etapa B3 — teste de escalonabilidade (docs/testes.md §7d)
+// -----------------------------------------------------------------------------
+
+// Exemplo EDF enviado pelo professor (respostas-professor-b.md): com 1 CPU,
+// U(t01..t04) = 0,8605 e com t05 U = 1,0184 > 1.
+static const std::string PROF_EDF_TASKS =
+    "t01;0000FF;0;12;35;35;\nt02;00FF00;0;09;45;45;\nt03;FF0000;0;13;65;65;\n"
+    "t04;000055;0;10;85;85;\nt05;005500;0;15;95;95;\n";
+
+// Dois doubles iguais a menos de 'tol' (as contas do teste são em double).
+static bool near(double a, double b, double tol = 1e-4) { return std::fabs(a - b) < tol; }
+
+// Tarefa mínima para os testes diretos de Utilization/admit.
+static Task makeTask(const std::string& id, Tick duration, Tick period) {
+    Task t;
+    t.id = id;
+    t.duration = duration;
+    t.period = period;
+    t.kind = period > 0 ? TaskKind::Periodic : (period == 0 ? TaskKind::Aperiodic : TaskKind::Sporadic);
+    if (period > 0) t.server = serverTypeFromId(id);
+    return t;
+}
+
+// Teste de escalonabilidade na carga do arquivo e nas funções puras [B3]
+// (D49–D58). Números calculados à mão em docs/testes.md §7d.
+static void testAdmission() {
+    // Teto (R10): EDF = m; RM = m·n(2^(1/n) − 1); outro algoritmo = m (D53).
+    CHECK(near(utilizationCeiling("EDF", 1, 5), 1.0));
+    CHECK(near(utilizationCeiling("EDF", 3, 5), 3.0));
+    CHECK(near(utilizationCeiling("RM", 1, 1), 1.0));
+    CHECK(near(utilizationCeiling("RM", 1, 2), 0.8284));
+    CHECK(near(utilizationCeiling("RM", 1, 3), 0.7798));
+    CHECK(near(utilizationCeiling("RM", 2, 2), 1.6569));
+    CHECK(near(utilizationCeiling("FIFO", 2, 7), 2.0));
+
+    // B3-1: exemplo do professor, EDF, 1 CPU: t01..t04 aceitas, t05 recusada.
+    // O arquivo carrega (A3.3.7) e t05 fica fora da simulação, com o motivo.
+    const ParseResult one = parse("EDF;2;1\n" + PROF_EDF_TASKS);
+    CHECK(one.ok());
+    CHECK_EQ(one.config.tasks.size(), 5u);
+    for (int i = 0; i < 4; ++i) CHECK(!one.config.tasks[i].ignored);
+    CHECK(one.config.tasks[4].ignored);
+    CHECK(one.config.tasks[4].ignoredReason.find("recusada") != std::string::npos);
+    CHECK(hasMessage(one.warnings, {"Linha 6", "'t05' foi recusada", "U antes = 0,8605",
+                                    "U com a tarefa = 1,0184 > teto EDF = m = 1", "n = 5",
+                                    "C/T = 15/95 = 0,1579", "fora da simulação"}));
+    CHECK(!hasMessage(one.warnings, {"'t04' foi recusada"}));
+    CHECK(near(systemUtilization(one.config.tasks).total(), 0.8605));
+    // A simulação roda só com as aceitas: t05 nunca executa nem perde prazo.
+    const std::vector<SystemSnapshot> h1 = runConfigParsed(one.config);
+    CHECK(finished(h1.back()));
+    CHECK_EQ(countOcc(h1, OccurrenceType::Arrival, 4), 0);
+    CHECK_EQ(countOcc(h1, OccurrenceType::DeadlineMiss, -1), 0);
+    CHECK(noViolations(checkInvariants(h1)));
+
+    // B3-2: o mesmo arquivo com 2 CPUs: teto 2, U = 1,0184 => todas aceitas.
+    const ParseResult two = parse("EDF;2;2\n" + PROF_EDF_TASKS);
+    CHECK(two.ok());
+    for (const Task& t : two.config.tasks) CHECK(!t.ignored);
+    CHECK(!hasMessage(two.warnings, {"recusada"}));
+    CHECK(near(systemUtilization(two.config.tasks).total(), 1.0184));
+
+    // Sem recusa, parseConfig e readConfig dão o mesmo resultado (D58).
+    CHECK(sameResult(parse(P1_TEXT), parser::readConfig(P1_TEXT)));
+
+    // B3-3: RM. Tabela 2.1 do capítulo: A(20,100), B(40,150), C(100,350):
+    // U = 0,7524 <= 3(2^(1/3) − 1) = 0,7798 => aceitas. D(1,10): U = 0,8524
+    // > 4(2^(1/4) − 1) = 0,7568 => recusada.
+    const ParseResult rm = parse("RM;2;1\nA;FF0000;0;20;100\nB;00FF00;0;40;150\nC;0000FF;0;100;350\nD;FFFF00;0;1;10\n");
+    CHECK(rm.ok());
+    CHECK(!rm.config.tasks[2].ignored);
+    CHECK(rm.config.tasks[3].ignored);
+    CHECK(hasMessage(rm.warnings, {"'D' foi recusada", "U antes = 0,7524", "U com a tarefa = 0,8524",
+                                   "teto RM = m·n(2^(1/n) − 1) = 1·4·(2^(1/4) − 1) = 0,7568"}));
+    // G2 do Projeto A (RM perde prazo com U = 0,9714): com 1 CPU o teste
+    // recusa T2 (0,9714 > 0,8284); com 2 CPUs o teto dobra (1,6569) e aceita.
+    const ParseResult g2 = parse("RM;2;1\n" + G2_TASKS);
+    CHECK(g2.config.tasks[1].ignored);
+    CHECK(hasMessage(g2.warnings, {"'2' foi recusada", "0,9714 > teto RM", "1·2·(2^(1/2) − 1) = 0,8284"}));
+    const ParseResult g2two = parse("RM;2;2\n" + G2_TASKS);
+    CHECK(!g2two.config.tasks[1].ignored);
+    // G2 no EDF: U = 0,9714 <= 1 => aceito (o EDF não perde prazo, G2).
+    CHECK(!parse("EDF;2;1\n" + G2_TASKS).config.tasks[1].ignored);
+    // U exatamente igual ao teto é aceito (EDF, U = 1/2 + 1/2 = 1).
+    CHECK(!parse("EDF;2;1\n1;FF0000;0;1;2\n2;00FF00;0;2;4\n").config.tasks[1].ignored);
+
+    // B3-4: servidores. PS/DS/SS entram como C_s/T_s; o BS não entra (R3).
+    Utilization u;
+    u.add(makeTask("T1", 2, 10));
+    u.add(makeTask("PS01", 2, 10));
+    u.add(makeTask("DS01", 1, 10));
+    u.add(makeTask("SS01", 1, 20));
+    u.add(makeTask("BS01", 9, 10));
+    CHECK(near(u.total(), 0.2 + 0.2 + 0.1 + 0.05));
+    CHECK_EQ(u.count(), 4);  // n do RM: o BS não conta
+    const ParseResult ps = parse("EDF;2;1\nT1;FF0000;0;8;10\nPS01;00FF00;0;3;10\nBS01;0000FF;0;9;10\n");
+    CHECK(ps.ok());
+    CHECK(ps.config.tasks[1].ignored);   // 0,8 + 0,3 = 1,1 > 1
+    CHECK(hasMessage(ps.warnings, {"'PS01' foi recusada", "servidor: C_s/T_s = 3/10 = 0,3000", "1,1000 > teto EDF"}));
+    CHECK(!ps.config.tasks[2].ignored);  // o BS nunca é recusado: não soma nada
+    const Admission bs = admit("EDF", 1, systemUtilization({makeTask("T1", 8, 10)}), makeTask("BS01", 9, 10));
+    CHECK(bs.accepted);
+    CHECK(bs.message.find("Background Server: não entra em U") != std::string::npos);
+
+    // B3-5: esporádicas. Sem servidor concorrem direto (R1) e entram como
+    // C/|periodo|; com servidor são atendidas por ele e não somam (B1.1).
+    const ParseResult direct = parse("EDF;2;1\nT1;FF0000;0;8;10\nE;00FF00;0;3;-10;;0,10\n");
+    CHECK(direct.config.tasks[1].ignored);  // 0,8 + 0,3 = 1,1 > 1
+    CHECK(hasMessage(direct.warnings, {"'E' foi recusada", "esporádica sem servidor: C/|periodo| = 3/10 = 0,3000"}));
+    const ParseResult served = parse("EDF;2;1\nT1;FF0000;0;8;10\nBS01;0000FF;0;1;10\nE;00FF00;0;3;-10;;0,10\n");
+    CHECK(!served.config.tasks[2].ignored);
+    CHECK(near(systemUtilization(served.config.tasks).total(), 0.8));
+    // Um servidor que entra depois tira a parcela das esporádicas já aceitas.
+    Utilization withSporadic;
+    withSporadic.add(makeTask("T1", 8, 10));
+    withSporadic.add(makeTask("E", 1, -10));
+    CHECK(near(withSporadic.total(), 0.9));
+    CHECK_EQ(withSporadic.count(), 2);
+    withSporadic.add(makeTask("BS01", 1, 10));
+    CHECK(near(withSporadic.total(), 0.8));
+    CHECK_EQ(withSporadic.count(), 1);
+
+    // B3-6: aperiódica é avaliada e aceita: não entra em U (Q-B11, D51).
+    const ParseResult aper = parse("EDF;2;1\nT1;FF0000;0;10;10\nA;00FF00;0;50;0\n");
+    CHECK(aper.ok());
+    CHECK(!aper.config.tasks[1].ignored);
+    const Admission a1 = admit("EDF", 1, systemUtilization({makeTask("T1", 10, 10)}), makeTask("A", 50, 0));
+    CHECK(a1.accepted);
+    CHECK(a1.message.find("aperiódica sem servidor, execução única: não entra em U") != std::string::npos);
+
+    // B3-7: todas recusadas: o arquivo carrega (A3.3.7) com o aviso de
+    // "nenhuma tarefa para simular", e a simulação termina no instante 0.
+    const ParseResult none = parse("EDF;2;1\n1;FF0000;0;5;4;4\n");
+    CHECK(none.ok());
+    CHECK(none.config.tasks[0].ignored);
+    CHECK(hasMessage(none.warnings, {"Nenhuma tarefa para simular"}));
+    Simulator empty;
+    CHECK(empty.load(none.config));
+    CHECK(empty.isFinished());
+}
+
+// AddTask durante a execução passa pelo teste [B3] (D54): recusa com o motivo
+// no EditResult; terminadas não contam; aceita devolve a conta como aviso.
+static void testAdmissionEdits() {
+    // Sistema t01..t04 do professor (EDF, 1 CPU, U = 0,8605).
+    Simulator sim = loadSim("EDF;2;1\n" + PROF_EDF_TASKS.substr(0, PROF_EDF_TASKS.find("t05")));
+    CHECK_EQ(sim.current().tasks.size(), 4u);
+    stepTo(sim, 2);
+    Edit add = makeEdit(EditKind::AddTask);
+    add.newTask.id = "t05";
+    add.newTask.color = "005500";
+    add.newTask.arrival = 2;
+    add.newTask.duration = 15;
+    add.newTask.period = 95;
+    add.newTask.deadline = 95;
+    expectRefused(sim, add, "'t05' foi recusada");
+    expectRefused(sim, add, "U antes = 0,8605; U com a tarefa = 1,0184 > teto EDF = m = 1");
+
+    // Aperiódica: aceita, e a avaliação volta como aviso (ok = true).
+    Edit aper = makeEdit(EditKind::AddTask);
+    aper.newTask.id = "A";
+    aper.newTask.arrival = 2;
+    aper.newTask.duration = 3;
+    aper.newTask.period = 0;
+    const EditResult accepted = sim.applyEdit(aper);
+    CHECK(accepted.ok);
+    CHECK(accepted.message.find("'A' foi aceita") != std::string::npos);
+
+    // Removida (Terminated) não conta mais: sem t01, U = 0,5176 + 0,1579.
+    CHECK(sim.applyEdit(makeEdit(EditKind::Remove, 0)).ok);
+    const EditResult later = sim.applyEdit(add);
+    CHECK(later.ok);
+    CHECK(later.message.find("U com a tarefa = 0,6755 <= teto EDF") != std::string::npos);
+
+    // Com 2 CPUs (edição do sistema), t05 cabe: teto 2. As outras edições não
+    // reavaliam o sistema (D56).
+    Simulator wide = loadSim("EDF;2;1\n" + PROF_EDF_TASKS.substr(0, PROF_EDF_TASKS.find("t05")));
+    CHECK(wide.applyEdit(makeEdit(EditKind::SetCpuCount, -1, 2)).ok);
+    CHECK(wide.applyEdit(add).ok);
+    CHECK(wide.applyEdit(makeEdit(EditKind::SetCpuCount, -1, 1)).ok);  // não reavalia
+    CHECK(wide.applyEdit(makeEdit(EditKind::SetDuration, 0, 30)).ok);   // não reavalia
+    wide.runToEnd();
+    CHECK(noViolations(checkInvariants(wide.history())));
+}
+
 // Executa todos os testes e imprime o placar "N checks, M falhas".
 int main(int argc, char* argv[]) {
     // 'sim_tests --grid': imprime as grades de G1, G2 (RM e EDF) e G3 e sai.
@@ -2488,6 +2706,8 @@ int main(int argc, char* argv[]) {
     testGanttCells();
     testServerEdits();
     testServerFuzz(quick ? 100 : 1000);
+    testAdmission();
+    testAdmissionEdits();
 
     std::cout << g_checks << " checks, " << g_fails << " falhas\n";
     return g_fails == 0 ? 0 : 1;

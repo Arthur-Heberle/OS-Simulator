@@ -5,7 +5,7 @@
 ## Índice
 1. [Etapa B1 — Tarefas aperiódicas e esporádicas](#etapa-b1--tarefas-aperiódicas-e-esporádicas)
 2. [Etapa B2 — Servidores (BS, PS, DS, SS)](#etapa-b2--servidores-bs-ps-ds-ss)
-3. Etapa B3 — Teste de escalonabilidade *(a fazer)*
+3. [Etapa B3 — Teste de escalonabilidade](#etapa-b3--teste-de-escalonabilidade)
 4. [Etapa B4 — Visualização de servidores e aperiódicas no Gantt](#etapa-b4--visualização-de-servidores-e-aperiódicas-no-gantt)
 
 ---
@@ -217,6 +217,122 @@ Em 7, A2 perde a CPU ("espera o servidor SS01") mas continua presa ao SS (R5); t
 
 ---
 
+## Etapa B3 — Teste de escalonabilidade
+
+### 1. O que o enunciado pede
+- **B3** — executar o teste de escalonabilidade (o enunciado escreve "escalabilidade") **antes de qualquer tarefa ser aceita** e incluída no sistema, avaliando **todos os tipos** de tarefa, inclusive as criadas durante a execução: periódicas, aperiódicas, esporádicas e servidores.
+- **Checklist / A5** — a tarefa recusada é reportada ao usuário **com o motivo**.
+
+**Resposta do professor (R10, canal da turma, 26/11/2026):** "Considerar o nr de CPUs como multiplicador do teto do uso do processador do algoritmo, p.ex. EDF o teto é 1, 2 CPUs o teto é 2, 3 CPUs o teto é 3, etc." Ou seja, com m CPUs:
+- **EDF:** U ≤ m;
+- **RM:** U ≤ m · n(2^(1/n) − 1) (Liu & Layland, capítulo §2.4.1).
+
+### 2. O que foi feito (arquivos e funções)
+| Arquivo | O que mudou |
+|---|---|
+| `simulador/Scheduler.h/.cpp` | `struct Utilization` (soma das parcelas, `add`, `total`, `count`); `systemUtilization(tasks)`; `utilizationCeiling(algoritmo, m, n)`; `struct Admission` e a função pura **`admit(algoritmo, m, utilização aceita, tarefa)`**, que devolve aceita/recusada e a mensagem com os números |
+| `simulador/Parser.h/.cpp` | `parseConfig` chama `admitTask` logo depois de ler cada tarefa (ordem do arquivo); a recusada fica `ignored` com `ignoredReason` e gera o aviso `TaskRefused`; nova `readConfig` = mesma leitura **sem** o teste (uso interno) |
+| `simulador/Simulator.h/.cpp` | `AddTask` passa por `admit` contra as tarefas não terminadas; recusa com o motivo no `EditResult`; `checkNewTask` valida os campos com `readConfig` |
+| `simulador/MainWindow.cpp` | o painel de utilização (que já existia) usa `systemUtilization` e `utilizationCeiling`; tirou o texto "no Projeto A nenhuma tarefa é recusada" |
+| `simulador/tests.cpp` | `testAdmission` e `testAdmissionEdits` (B3-1 a B3-8); `runConfig`/`loadSim` passam a usar `readConfig`; dois testes de `AddTask` revistos |
+
+Nenhum arquivo novo em `simulador/` e nenhuma tela nova: as recusas aparecem nos avisos da carga (Tela 2 e registro), na coluna "Observação" da tabela (tarefa ignorada) e na mensagem de edição recusada.
+
+### 3. A fórmula e as contas
+**Exemplo EDF do professor, 1 CPU** (`EDF;2;1`, teto = m = 1). Testando na ordem do arquivo:
+
+| Tarefa | Parcela C/T | U com a tarefa | Teto | Resultado |
+|---|---|---|---|---|
+| t01 | 12/35 = 0,3429 | 0,3429 | 1 | aceita |
+| t02 | 9/45 = 0,2000 | 0,5429 | 1 | aceita |
+| t03 | 13/65 = 0,2000 | 0,7429 | 1 | aceita |
+| t04 | 10/85 = 0,1176 | 0,8605 | 1 | aceita |
+| t05 | 15/95 = 0,1579 | **1,0184** | 1 | **recusada** (1,0184 > 1) |
+
+Aviso mostrado: *"Linha 6: Teste de escalonabilidade (EDF, m = 1 CPU(s), n = 5): a tarefa 't05' foi recusada. Parcela: C/T = 15/95 = 0,1579. U antes = 0,8605; U com a tarefa = 1,0184 > teto EDF = m = 1. Ela fica carregada, mas fora da simulação; as demais tarefas seguem."* Com `EDF;2;2` o teto é 2 e as cinco são aceitas.
+
+**Exemplo RM** (Tabela 2.1 do capítulo + uma tarefa D, `RM;2;1`):
+
+| Tarefa | Parcela | U com a tarefa | n | Teto 1·n(2^(1/n) − 1) | Resultado |
+|---|---|---|---|---|---|
+| A (20, 100) | 0,2000 | 0,2000 | 1 | 1,0000 | aceita |
+| B (40, 150) | 0,2667 | 0,4667 | 2 | 0,8284 | aceita |
+| C (100, 350) | 0,2857 | 0,7524 | 3 | 0,7798 | aceita |
+| D (1, 10) | 0,1000 | **0,8524** | 4 | 0,7568 | **recusada** |
+
+Repare que o teto do RM **cai** a cada tarefa (n cresce), e que com 2 CPUs o teto de D seria 2 · 0,7568 = 1,5137, e D seria aceita.
+
+**Arquivo `caso-teste-rt-b-exemplo.txt`** (`RM;2;1`, provavelmente do professor; não versionado): **todas as 9 tarefas são aceitas**.
+
+| Tarefa | Como entra | U com a tarefa | n | Teto |
+|---|---|---|---|---|
+| t01 (2, 10) | C/T = 0,2000 | 0,2000 | 1 | 1,0000 |
+| t02 (1, 15) | C/T = 0,0667 | 0,2667 | 2 | 0,8284 |
+| sS1 (SS, 2, 10) | C_s/T_s = 0,2000 | 0,4667 | 3 | 0,7798 |
+| Ps02 (PS, 3, 15) | C_s/T_s = 0,2000 | 0,6667 | 4 | 0,7568 |
+| A01, a2, a003 | aperiódicas: não somam (Q-B11) | 0,6667 | 4 | 0,7568 |
+| 15, esp02 | esporádicas **com servidor**: não somam | 0,6667 | 4 | 0,7568 |
+
+A simulação termina no instante 155. Para comparar: **sem** as linhas sS1 e Ps02, as esporádicas concorreriam direto e somariam; `15` entraria (2/10, U = 0,4667 ≤ 0,7798), e **`esp02` seria recusada** (1/3: U = 0,8000 > 0,7568).
+
+### 4. Quem entra em U e por quê (D50–D52)
+| Tarefa | Parcela | Por quê |
+|---|---|---|
+| Periódica | C/T | Fórmula do capítulo |
+| PS, DS, SS | C_s/T_s (`duracao`/`periodo`) | O capítulo trata PS e SS como uma periódica (C_s, T_s) no teste (p. 51 e 55); o professor: "o servidor é uma tarefa periódica" (R4) |
+| BS | **não entra** | R3 (seguir o capítulo): o BS só usa CPU que ninguém quer, e a garantia do capítulo é só da carga periódica (p. 50) |
+| Esporádica com servidor | **não entra** | B1.1: ela executa **dentro** da capacidade de um servidor, que já foi somada; somar as duas contaria a mesma banda duas vezes |
+| Esporádica sem servidor | C/\|periodo\| | R1: concorre direto com as periódicas; o capítulo usa o intervalo mínimo como período (p. 21) |
+| Aperiódica | **não entra** (é avaliada e aceita) | **Q-B11**: o capítulo não dá teste de aceitação para ela. Sem servidor tem uma execução só (sem utilização de longo prazo); com servidor usa a capacidade já testada |
+
+- **n do RM** = quantas tarefas entram em U (periódicas, PS/DS/SS e esporádicas sem servidor), incluindo a candidata (D52).
+- **"Com servidor"** quer dizer "há um servidor entre as aceitas ou é a própria candidata". Se um servidor entra depois, ele tira a parcela das esporádicas já aceitas (`Utilization` guarda essas parcelas numa soma separada).
+- **Outro algoritmo** do registro (ex.: o FIFO dos testes): o capítulo não dá teto, então usamos U ≤ m, a condição geral da p. 21 (D53).
+- Igual ao teto é aceito (EDF com U = 1 exato), com tolerância de 10⁻⁹ (D53).
+
+### 5. Quando o teste roda
+1. **Na carga do arquivo** (`parseConfig` → `admitTask`): tarefa a tarefa, na ordem do arquivo, contra as já aceitas. A recusada **não** é erro (A3.3.7): o arquivo carrega, ela fica marcada como não simulada (`ignored`, o mesmo mecanismo da esporádica sem instantes, D31) e o usuário vê o aviso. Se todas forem recusadas, aparece o aviso "Nenhuma tarefa para simular" (D49).
+2. **No `AddTask`** durante a simulação: contra as tarefas que ainda estão no sistema (não ignoradas e **não terminadas**: removida ou concluída libera espaço), com o algoritmo e o nº de CPUs do instante. Recusada: nada muda e a mensagem vai no `EditResult`. Aceita: a mesma conta aparece como aviso no registro (D54).
+3. **Nas outras edições** (duração, período, prazo, nº de CPUs, algoritmo): **não reavalia** e não retira tarefas (D56, **Q-B12**). O B3 fala em "aceitar tarefa"; reavaliar seria uma funcionalidade a mais.
+4. Só é recusada a tarefa que **aumenta** U e leva U acima do teto (D55).
+
+### 6. Decisões (D49–D58)
+- **D49** — teste na carga, tarefa a tarefa; recusada = `ignored` + aviso, não erro.
+- **D50** — quem entra em U (tabela acima); o prazo não muda a parcela.
+- **D51** — aperiódica avaliada e aceita sem somar (Q-B11), ponto único `Utilization::add`.
+- **D52** — n do RM = tarefas que entram em U, contando a candidata.
+- **D53** — teto: EDF m, RM m·n(2^(1/n) − 1), outro algoritmo m; tolerância 10⁻⁹.
+- **D54** — `AddTask` testado contra as tarefas não terminadas; recusa no `EditResult`, aceitação como aviso.
+- **D55** — recusa só quem aumenta U e passa do teto.
+- **D56** — as outras edições não reavaliam (Q-B12).
+- **D57** — mensagem com algoritmo, m, n, parcela, U antes, U com a tarefa e a fórmula do teto com números; o painel de utilização usa as mesmas funções.
+- **D58** — `readConfig`: leitura sem o teste, só para uso interno (validação do `AddTask` e testes do motor). A interface só usa `parseConfig`; o usuário não tem como pular o teste.
+
+### 7. Perguntas em aberto
+- **Q-B11** (nova): como avaliar a aperiódica no B3? Padrão: aceita, sem somar em U (`// PERGUNTA EM ABERTO Q-B11` em `Utilization::add`).
+- **Q-B12** (nova): o teste roda também nas edições que não criam tarefa? Padrão: não (`// PERGUNTA EM ABERTO Q-B12` no `AddTask` de `applyEditTo`).
+- **Q-B5** (respondida pela R10) virou `utilizationCeiling`.
+
+### 8. Testes (`simulador/tests.cpp`, detalhe em `docs/testes.md` §7d)
+- **Teto:** valores de `utilizationCeiling` para EDF, RM (n = 1, 2, 3; m = 1, 2) e FIFO.
+- **B3-1/B3-2:** exemplo do professor: com 1 CPU, t01–t04 aceitas e t05 recusada com os números; o arquivo carrega e t05 não executa; com 2 CPUs todas aceitas.
+- **B3-3:** RM (Tabela 2.1 + D recusada); G2 recusado com 1 CPU e aceito com 2 CPUs ou no EDF; U igual ao teto aceito.
+- **B3-4:** PS/DS/SS somam e o BS não (U = 0,55, n = 4); PS01 recusado com "C_s/T_s"; BS aceito.
+- **B3-5:** esporádica sem servidor recusada; com BS aceita; servidor que entra depois tira a parcela.
+- **B3-6:** aperiódica aceita mesmo com U = 1. **B3-7:** todas recusadas ⇒ carrega com aviso.
+- **B3-8:** `AddTask` de t05 recusado com o motivo e histórico intacto; aperiódica aceita; tarefa removida deixa de contar; `SetCpuCount`/`SetDuration` não reavaliam.
+- **Testes do A que mudaram:** os cenários dourados **não** mudaram. `runConfig` e `loadSim` montam o sistema com `readConfig`, porque G2, as figuras do capítulo e o fuzz passam do teto de propósito. Dois testes de `AddTask` foram revistos, porque o `AddTask` sempre passa pelo teste: a tarefa (1, 5) somada ao G1 dá 0,7833 > 0,7798 e agora é **recusada** (isso virou uma verificação; a aceita passou a ser (1, 10)); a esporádica de `testAperiodicEdits` passou de |período| 2 para 6 (grade recalculada à mão).
+- Resultado: **6152 checks, 0 falhas**, build sem warnings.
+
+### 9. Como explicar na defesa
+1. **"Que teste vocês usam com várias CPUs?"** O que o professor mandou (R10): o teto do algoritmo vezes o número de CPUs. EDF: U ≤ m. RM: U ≤ m·n(2^(1/n) − 1). Está em `utilizationCeiling`.
+2. **"O que é n(2^(1/n) − 1)?"** É o limite de Liu & Layland para o RM: se U não passa dele, todas as n tarefas cumprem o prazo. É suficiente, não necessário: um conjunto acima pode até ser escalonável. Vale 1 para n = 1, 0,828 para n = 2, 0,780 para n = 3, e tende a ln 2 ≈ 0,69.
+3. **"Por que multiplicar por m?"** Cada CPU fornece no máximo 1 de utilização, então m CPUs fornecem m; o professor definiu o teto assim (R10). O capítulo só traz a condição geral U ≤ m (p. 21).
+4. **"Por que o BS não entra?"** Pelo capítulo (R3): ele só executa quando nenhuma periódica quer a CPU, então não tira tempo de ninguém; a garantia do capítulo é só da carga periódica (p. 50).
+5. **"Por que a esporádica com servidor não soma?"** Porque ela executa dentro da capacidade do servidor (B1.1), e o servidor já entrou como C_s/T_s. Somar as duas contaria a mesma banda duas vezes. Sem servidor ela concorre direto (R1) e soma C/|periodo|.
+6. **"O que acontece com uma tarefa recusada?"** Na carga, o arquivo carrega normalmente (não é erro, A3.3.7): ela aparece como "Ignorada" com o motivo, e as outras são simuladas. No `AddTask`, a edição é recusada e a mensagem mostra U antes, U com ela e o teto.
+7. **"E a aperiódica, que teste ela passa?"** Ela é avaliada, mas não soma em U: não tem período (execução única) ou usa a capacidade de um servidor que já foi testada. É a pergunta em aberto Q-B11, num único ponto (`Utilization::add`).
+
 ## Etapa B4 — Visualização de servidores e aperiódicas no Gantt
 
 ### 1. O que o enunciado pede
@@ -283,7 +399,7 @@ Imagens geradas na verificação (fora do Git, padrão `gantt_*.png/svg`): um ar
 
 ### 7. Testes adicionados (`simulador/tests.cpp`)
 - `testGanttCells`: no exemplo do professor (B2-5), o SS01 é `ServerRunning` e A1/A2 são `AperiodicRunning` em 5; A2, presa e sem capacidade, é `Ready` em 10; em **todo** instante, um servidor `ServerRunning` tem alguma CPU executando uma aperiódica dele, e uma aperiódica `AperiodicRunning` está numa CPU. No PS (B2-2): periódica `Running`, PS `ServerRunning`, C `AperiodicRunning`, B preemptada `Ready`. Sem servidor (B1-1): a aperiódica é `AperiodicRunning` (D60). TCB montado à mão: suspensa e terminada de qualquer tipo (D61).
-- Conferência visual com `sim_gui --exportar` (PNG + SVG): ver `docs/testes.md` §7d.
+- Conferência visual com `sim_gui --exportar` (PNG + SVG): ver `docs/testes.md` §7e.
 - Resultado: **6076 checks, 0 falhas** (eram 6056), build sem warnings.
 
 ### 8. Como explicar na defesa

@@ -181,7 +181,7 @@ Regra: sem servidor, aperiódicas/esporádicas concorrem direto com as periódic
 | B1-4 | `EDF;2;1` · `S;;10;1;-5;;0,5,12` | `Arrival` em 10, 15, 22; `Termination` em 11, 16, 23; `Dormant` em 12; prazo absoluto 20 na 2ª; fim em 23 |
 | B1-5 (revisto no B2) | `RM;2;1` · `BS01;;0;1;4;4` · `A;;1;2;0` · `E;;2;1;-3;5;0,3` | o BS01 executa as duas na CPU livre: `0:- 1:A 2:E 3:A 4:- 5:E`; em 2, E (prazo absoluto 7) passa à frente de A (sem prazo), que é preemptada e continua presa ao BS01 (`servedBy`); `Dispatch` de E com nota "servidor BS01"; `Termination` de E em 3 e 6, de A em 4; BS01 termina em 6 (Q-B9); fim em 6. *Antes do B2:* A e E não executavam e a simulação parava em 37 por `stalled`. |
 | B1-6 | `EDF;2;2` · `1;;0;2;4;4` · `A;;0;3;0` · `B;;1;1;0` | CPU1 `1 1 B - 1`, CPU2 `A A A - -`; B na `readyQueue` em 1 |
-| Edição | G1 + `AddTask` S (`5;1;-2;;0,2`) no instante 3 | grade 3..9 `- 1 S 2 S 1 2`; S preempta T2 em 7; `Termination` de S em 6 e 8; `ActivateNow` e `SetPeriod` recusados; `SetArrival` desloca a 1ª ativação; `AddTask` com `0,1` recusado ("intervalo mínimo") |
+| Edição (revisto no B3) | G1 + `AddTask` S (`5;1;-6;2;0,9`) no instante 3 | grade 3..15 `- 1 S 2 2 1 - - - 1 2 S 2`; S preempta T2 em 14; `Termination` de S em 6 e 15; `ActivateNow` e `SetPeriod` recusados; `SetArrival` desloca a 1ª ativação; `AddTask` com `0,1` recusado ("intervalo mínimo"). *Até o B2* S era `5;1;-2;;0,2` (grade 3..9 `- 1 S 2 S 1 2`); no B3 ela é recusada pelo teste (U = 1,0833 > 0,7798, D50), e isso também é conferido |
 
 **Invariantes novas** (verificadas em todo histórico): **11.** toda tarefa `Ready` está em exatamente uma fila; a `aperiodicQueue` só tem aperiódicas/esporádicas e só existe com servidor (no B2: menos as presas a um servidor, que não estão em fila global); **12.** com servidor, aperiódica/esporádica nunca está `Running` por conta própria (no B2: só dentro de um servidor vivo e `Running`, que a prendeu). A 6 usa `activationLimit` (10 / 1 / nº de instantes).
 
@@ -207,7 +207,25 @@ Regras: capítulo §2.8.1 + respostas do professor R3–R9 (`docs/respostas-prof
 
 **Fuzz B2:** 1000 sistemas (100 com `--rapido`) com 0–3 periódicas, 1–3 servidores de tipo sorteado e 1–5 aperiódicas/esporádicas, RM/EDF, 1–3 CPUs: invariantes 1–14; tudo termina (nada trava) com a invariante 6; conservação do SS (`restante + reposições agendadas + consumo do intervalo aberto = C`); com só BS, as periódicas idênticas às do sistema sem aperiódicas; determinismo a cada 10.
 
-## 7d. Etapa B4 — estilo das células do Gantt (Projeto B)
+## 7d. Etapa B3 — teste de escalonabilidade (Projeto B)
+
+Regra: R10 (teto do algoritmo × nº de CPUs): EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1); decisões D49–D58. Implementado em `tests.cpp` (`testAdmission`, `testAdmissionEdits`). Números com 4 casas, como na mensagem.
+
+**Como os testes antigos montam o sistema (D58):** `runConfig` e `loadSim` usam `parser::readConfig` (leitura sem o teste), porque G2, as figuras do capítulo (B2-2 a B2-4) e o fuzz passam do teto de propósito. Os testes do parser (`parse`) continuam com `parseConfig`, com o teste ligado, e nenhum resultado mudou. Só dois testes de `AddTask` foram revistos, porque o `AddTask` sempre passa pelo teste: em `testEditKinds` a tarefa nova (1, 5) agora é **recusada** (U = 0,7833 > 0,7798) e a aceita é (1, 10); em `testAperiodicEdits` a esporádica foi trocada (tabela da §7b).
+
+| Cód. | Configuração | Esperado |
+|---|---|---|
+| Teto | `utilizationCeiling` | EDF m=1 → 1; EDF m=3 → 3; RM m=1: n=1 → 1, n=2 → 0,8284, n=3 → 0,7798; RM m=2, n=2 → 1,6569; FIFO m=2 → 2 |
+| B3-1 professor, 1 CPU | `EDF;2;1` + t01..t05 do professor | t01..t04 aceitas (U = 0,3429 + 0,2 + 0,2 + 0,1176 = 0,8605); t05 recusada: aviso com "Linha 6", "U antes = 0,8605", "U com a tarefa = 1,0184 > teto EDF = m = 1", "n = 5", "C/T = 15/95 = 0,1579"; o arquivo carrega (`ok()`); t05 `ignored`, nunca chega e ninguém perde prazo |
+| B3-2 professor, 2 CPUs | `EDF;2;2` + t01..t05 | todas aceitas (1,0184 ≤ 2); nenhum aviso de recusa |
+| B3-3 RM | `RM;2;1` · A(20,100) · B(40,150) · C(100,350) · D(1,10) | A–C aceitas (Tab. 2.1 do capítulo: 0,7524 ≤ 0,7798); D recusada: 0,8524 > 1·4·(2^(1/4) − 1) = 0,7568. G2 (`RM;2;1`): T2 recusada (0,9714 > 0,8284); `RM;2;2`: aceita (teto 1,6569); `EDF;2;1`: aceita. EDF com U = 1 exato: aceita |
+| B3-4 servidores | T1(2,10) · PS01(2,10) · DS01(1,10) · SS01(1,20) · BS01(9,10) | U = 0,55 e n = 4 (o BS não conta). `EDF;2;1` · T1(8,10) · PS01(3,10) · BS01(9,10): PS01 recusado ("servidor: C_s/T_s = 3/10 = 0,3000", 1,1000 > 1); BS01 aceito ("Background Server: não entra em U") |
+| B3-5 esporádicas | `EDF;2;1` · T1(8,10) · E(3, −10) | sem servidor: E recusada ("esporádica sem servidor: C/\|periodo\| = 3/10"); com `BS01` antes de E: aceita e U = 0,8. `Utilization`: T1(8,10) + E(1,−10) = 0,9 (n = 2); entra um BS: 0,8 (n = 1) |
+| B3-6 aperiódica | `EDF;2;1` · T1(10,10) · A(50, 0) | A aceita com U = 1 ("aperiódica sem servidor, execução única: não entra em U", Q-B11) |
+| B3-7 todas recusadas | `EDF;2;1` · 1(5,4) | carrega, aviso "Nenhuma tarefa para simular", simulação termina em 0 |
+| B3-8 AddTask | t01..t04 (`EDF;2;1`), instante 2 | `AddTask` t05 recusado: "U antes = 0,8605; U com a tarefa = 1,0184 > teto EDF = m = 1", histórico intacto; aperiódica A aceita com "'A' foi aceita"; depois de `Remove` t01, t05 aceita com U = 0,6755; com `SetCpuCount` 2 t05 é aceita, e `SetCpuCount` 1/`SetDuration` depois não reavaliam (D56) |
+
+## 7e. Etapa B4 — estilo das células do Gantt (Projeto B)
 
 Decisões D59–D64. Implementado em `tests.cpp` (`testGanttCells`), sobre a função pura `ganttCellOf` (`Model.h`), que decide o estilo de cada célula (tarefa × instante). O desenho com `QPainter` não tem teste automático: é conferido nas imagens exportadas por `sim_gui --exportar` (checklist abaixo).
 
