@@ -7,6 +7,7 @@
 2. [Etapa B2 — Servidores (BS, PS, DS, SS)](#etapa-b2--servidores-bs-ps-ds-ss)
 3. [Etapa B3 — Teste de escalonabilidade](#etapa-b3--teste-de-escalonabilidade)
 4. [Etapa B4 — Visualização de servidores e aperiódicas no Gantt](#etapa-b4--visualização-de-servidores-e-aperiódicas-no-gantt)
+5. [Auditoria final dos requisitos do Projeto B](#auditoria-final-dos-requisitos-do-projeto-b)
 
 ---
 
@@ -408,3 +409,70 @@ Imagens geradas na verificação (fora do Git, padrão `gantt_*.png/svg`): um ar
 3. **"Em qual CPU o servidor está?"** O servidor não tem CPU própria: ele executa por meio das aperiódicas (D39), possivelmente em várias CPUs (R7). Por isso a linha dele não tem `CPUk`; a linha de cada aperiódica tem, e o painel de CPUs mostra "A1 (SS01)" (D62).
 4. **"A imagem exportada é igual à tela?"** Sim: `paint` e `paintLegend` desenham na tela, no `QImage` (PNG) e no `QSvgGenerator` (SVG). A hachura e os pontos são desenhados linha a linha, então saem iguais nos dois formatos (A2.4).
 5. **"Como vocês testaram um desenho?"** A regra que decide o estilo (`ganttCellOf`) é uma função pura do núcleo, testada no `sim_tests` (`testGanttCells`). O desenho em si foi conferido nas imagens exportadas pelo modo sem janela.
+
+---
+
+## Auditoria final dos requisitos do Projeto B
+
+Feita em 03/12/2026 na `main` (B1–B4 integrados), antes do push. Cada linha tem a **evidência real** usada: teste do `sim_tests`, cenário rodado com `sim_gui --exportar` (PNG/SVG conferidos) ou arquivo lido. Os arquivos de auditoria ficaram fora do repositório (pasta temporária). Para as figuras do capítulo foi usado também um exportador de auditoria, fora do repositório, que liga as mesmas fontes do `simulador/` (mesmo motor e mesmo `GanttRenderer`) mas lê o arquivo com `readConfig`. Ele existe porque o teste do B3 recusa a tarefa B dessas figuras (ver dúvida 4).
+
+### 1. Servidores refeitos à mão a partir do capítulo (R12)
+
+O PDF do capítulo foi lido com `pdftotext` (§2.8.1, p. 49–57). Sem ferramenta para renderizar as páginas, as figuras foram conferidas pelo texto delas (tabelas Ci/Pi/Di e rótulos do eixo) e pela narração das páginas. As linhas do tempo abaixo foram refeitas **sem olhar os testes** e só depois comparadas com B2-1 a B2-5. Como o capítulo usa 0,5 e 2,5, os cenários B2-2 a B2-4 dobram todos os tempos (×2).
+
+| Figura | Capítulo (tempos originais) | Refeito ×2 | Teste dourado e Gantt exportado |
+|---|---|---|---|
+| 2.14 BS | A(4,10) > B(8,20); C em 5 e D em 12, 1 u.t. cada. Executam só no fim, quando a carga periódica acaba | `A×4 B×6 A×4 B×2 C D - -`: C termina em 17 e D em 18 | B2-1 igual; Gantt do `sim_gui` igual (U = 0,8 ≤ 0,8284, nada recusado) |
+| 2.15 PS | PS(1,5) é o mais prioritário. Em 0, sem pedido, entrega a capacidade. Em 5, C chega junto com a ativação e consome tudo até 6. Em 10, sem pedido, perde a capacidade. D chega em 12 e espera a ativação de 15, quando gasta metade | PS(2,10), A(8,20), B(16,40), C em 10, D em 24: `A×8 B B C C B×8 A×8 B B D B×4`; capacidade 0, 2, 1, 0 … 2 em 30 e 0 em 31 (sobra perdida) | B2-2 igual em cada instante; Gantt exportado igual |
+| 2.16 DS | DS(1,5). Em 0 guarda a capacidade. C em 5 consome tudo até 6. Em 10 volta a 1. D em 12 é atendida na hora (até 12,5). Em 15 volta ao máximo | `A×8 B B C C B×8 A×4 D A×4 B…`; capacidade 2 preservada até 9, 1 em 25, **2 em 30** (volta ao máximo, sem acumular) | B2-3 igual; Gantt igual |
+| 2.17 SS | A(1,5) > SS(2,5;10) > B(6,14). C chega em 4,5, é preemptada por A em 5 e termina em 6,5; o intervalo ativo não se divide e a reposição é em 4,5 + 10 = 14,5. D chega em 8 (outro intervalo) e repõe em 18 | A(2,10), SS(5,20), B(12,28), C em 9, D em 16: `A A B×7 C A A C B B B D D B B A A`; reposições (29, 2) e (36, 2); capacidade 5 → 3 → 1 → 3 → 5 | B2-4 igual (intervalo, reposições e capacidade por instante); Gantt igual, agora com os ícones de reposição em 29 e 36 |
+| Professor (R7–R9) | SS(5,10), 2 CPUs, A1 e A2 de 3 u.t. em 5. A capacidade acaba, uma aperiódica é interrompida e o SS repõe 5 em 15 | Em tempo inteiro (R8): as duas executam em 5 e 6, só A1 em 7, capacidade 0 em 8; reposição (15, 5); A2 executa em 15 e termina em 16 | B2-5 igual; PNG do `sim_gui` com o esgotamento em 8 e as reposições em 15 e 25 |
+
+**Conclusão:** nenhum teste dourado codificou algo diferente do capítulo. A particularidade do DS (guarda a capacidade e atende na hora) e a do SS (repõe só o consumido, em início do intervalo + T, fora da ativação) estão no motor e nos testes. O que faltava era **mostrar** os eventos de capacidade no Gantt (correção 2).
+
+### 2. Tabela requisito → evidência → resultado
+
+| Requisito | Evidência | Resultado |
+|---|---|---|
+| RG1 preemptivo | preempções em B1-1, B1-2, B2-2 a B2-5; fuzz B1/B2 | ✔ |
+| RG2 1..N CPUs | B1-6, B2-5, B2-6 (2 CPUs); fuzz com 1–3 CPUs; limite 64 (D12) | ✔ |
+| RG3 eventos e legenda | chegada/término a cada ocorrência da aperiódica e da esporádica (B1-4; PNG do caso do professor); perda de prazo da aperiódica (X vermelho no PNG do caso do professor); ativação do servidor (seta de chegada); capacidade esgotada e reposição do SS | **corrigido** (`9b1445d`) |
+| RG4 / A1.5 / A3.4 navegação e edição com o B | `testServerEdits`, `testAperiodicEdits` (ida e volta, `jumpTo`, recusas); **fuzz de edição B**: 200 sistemas com servidor, aperiódica e esporádica, com avançar, retroceder, pular e editar (3000 rodados uma vez, 0 falhas) | ✔, cobertura acrescentada (`b9d006f`) |
+| RG5 sem instalar | `cmake --install` numa pasta nova + `sim_gui --exportar` com PATH = `C:\Windows\System32`: gravou o PNG/SVG | ✔ (computador limpo: não testável aqui) |
+| RG6 comentários | `git diff entrega-A..main -- simulador/` lido; as funções novas são explicadas no `.h` ou logo acima da definição; os cabeçalhos de `MainWindow.h`/`Dialogs.h` não citavam o B | **corrigido** (`07803dd`) |
+| A1.2 CPU sem uso × fila de prontos | invariante 2 (servidor pronto com CPU desligada é violação) em todo histórico; no exemplo do professor, A2 espera capacidade com as CPUs desligadas (8–14) | ✔ pela leitura B1.1; ⚠ dúvida 1 |
+| A2.1/A2.2/A2.5 | PNGs: eixo Y decrescente por id (15, A01, a2, a003 … t02); seta de chegada e de término a cada ativação da esporádica; CPU desligada hachurada no painel | ✔ |
+| A2.4 imagem completa | PNG + SVG da simulação inteira (0–155 no caso do professor, 0–376 nas figuras) pelo mesmo renderizador | ✔ |
+| A3.3.2/A3.3.3/A3.3.6 parser | arquivo com `  edf ; 2 ; 2  `, linhas em branco, ids `ss01`/`Bs2`, `;` final em umas linhas e não em outras, ` 0, 11, 21 `, esporádica com um só instante (`6;`): carregou e simulou até 100 | ✔ |
+| Aperiódica com `lista_eventos` | aviso "a lista de eventos … foi guardada, mas … só os instantes das tarefas esporádicas são interpretados" | ✔ |
+| Erros com motivo | `0,2` com `-5`: "os instantes 0 e 2 estão a 2 tick(s) um do outro, menos que o intervalo mínimo \|periodo\| = 5"; esporádica sem instantes: ignorada com aviso | ✔; ⚠ dúvida 6 |
+| A3.3.7 caso do professor | `simulador/caso-teste-rt-b-exemplo.txt` (não versionado, não modificado): carregou sem recusa (U = 0,6667 ≤ 0,7568) e simulou até o fim (instante 155) | ✔ |
+| A4.4 no B | aperiódica termina na 1ª execução, esporádica no último instante (B1-4), servidores pela Q-B9 (B2-2: PS termina em 100); fuzz B1/B2: tudo termina | ✔ |
+| B1, B1.1–B1.3 | B1-1 a B1-6, `testParserSporadic`; não interferência com BS (fuzz B1/B2) | ✔ |
+| B2, B2.1, B2.2 | B2-1 a B2-7; retirada exclusiva (B2-6, invariante 11); prefixo sem diferenciar maiúsculas (`sS1`, `Ps02` no caso do professor) | ✔ |
+| B3 | B3-1 a B3-8; caso do professor sem recusas | ✔; ⚠ dúvida 4 |
+| B4 | `testGanttCells`; PNG: servidor hachurado, aperiódica com borda tracejada, "A1 (SS01)" no painel de CPUs | ✔ |
+| R1–R6, R10 | B1-1 (R1), `testServerEdits` remover servidor (R2), B2-1 (R3), B2-7 (R4), B2-5 e B2-6 (R5), B1-5 e `aperiodicQueueBefore` (R6), B3-1 a B3-3 (R10) | ✔ |
+| R7–R9, R12 | B2-5 e a seção 1 acima | ✔; ⚠ dúvidas 2 e 5 |
+| R11 | nada a fazer até a Q-B8 | ⚠ (já aberta) |
+
+### 3. Correções feitas (cada uma com teste e commit)
+
+1. **`b9d006f` — fuzz de edição também com o B.** O fuzz de avançar, retroceder, pular e editar só tinha periódicas. Agora roda também com um servidor de tipo sorteado, uma aperiódica e uma esporádica por sistema, e o `AddTask` cria servidores e esporádicas. Não achou defeito; a cobertura do RG4 com o B passou a ter evidência.
+2. **`9b1445d` — eventos de capacidade no Gantt (RG3, D65).** A reposição do SS acontece fora da ativação e não aparecia: a linha do SS só mostrava a seta de ativação, que no SS não repõe nada. O esgotamento só aparecia como "preempção" da aperiódica. Foram criados dois tipos de ocorrência, com ícone e legenda: **capacidade do servidor esgotada** (círculo vazado cortado) e **reposição de capacidade (SS)** (círculo cheio com "+", com a quantidade na dica). Testados em B2-2 a B2-5. A legenda "Fim da tarefa (10ª ocorrência)" virou "(última ocorrência)", porque a aperiódica termina na 1ª.
+3. **`07803dd` — RG6.** Os cabeçalhos de `MainWindow.h` e `Dialogs.h` passam a citar os requisitos e as decisões do B; os `.cpp` apontam para o contrato.
+4. **`docs`** — RG1–RG6 marcados no `checklist-B.md` com a evidência (o "computador limpo" ficou desmarcado).
+
+### 4. Dúvidas para levar ao professor
+
+1. **A1.2 com servidores.** Uma aperiódica presa a um servidor sem capacidade fica "pronta" (branco no Gantt) com CPUs desligadas. Exemplo do professor: A2, de 8 a 14. Pela leitura adotada, B1.1 manda a aperiódica executar só pelo servidor, e ela não está na fila de prontos global, então o A1.2 não se aplica. O motor, a invariante 2 e o Gantt seguem essa leitura. Confirmar.
+2. **Intervalo ativo do SS.** O capítulo define o intervalo pela prioridade em execução (p_s ≥ p_SS); a equipe usa a leitura aceita pelo professor (R9: começa com pedido e capacidade). As duas dão o mesmo resultado nas figuras. Elas só divergem quando o pedido chega durante a execução de uma tarefa mais prioritária: pelo capítulo, a reposição seria contada do início daquela execução, e não da chegada.
+3. **Quando o PS "perde" a capacidade.** Ele perde no instante da ativação se não há pedido, mesmo que ainda não tenha conseguido a CPU por causa de uma tarefa mais prioritária. É o texto do capítulo ("Quando não houver requisições aperiódicas pendentes, a tarefa PS se suspende"). Só faz diferença se o PS não for o mais prioritário.
+4. **B3 recusa os exemplos do próprio capítulo.** Nas Figs. 2.15/2.16, U = 1,0, e na 2.17, U = 0,8786, ambos acima do teto RM de Liu & Layland para n = 3 (0,7798). O `sim_gui` recusa a tarefa B, com o motivo, e o Gantt sai diferente da figura. É o teste suficiente que a R10 manda usar. Se o professor pedir a figura na defesa, é preciso explicar isso (com períodos harmônicos o RM escalona até U = 1, mas o teste de Liu & Layland não sabe disso).
+5. **Capacidade fracionária (Q-B7).** No exemplo do professor, com tempo contínuo A1 e A2 param em 7,5 e terminam juntas em 15,5. Em ticks inteiros (R8), A1 termina em 8 e A2 em 16.
+6. **Esporádica que viola o intervalo mínimo.** É **erro** e o arquivo não carrega (B1.3: "verificação da propriedade"). Confirmar que não deveria ser só ignorada com aviso (A3.3.7).
+7. Continuam abertas, sem mudança: Q-B1, Q-B2, Q-B3, Q-B8, Q-B9, Q-B10, Q-B11 e Q-B12.
+
+**Pendência de entrega (não é código):** as regras de entrega pedem um PDF com todas as telas e a explicação de cada elemento. O `telas_projeto_a.pdf` é do A: a legenda e as telas ganharam elementos do B (hachura do servidor, borda tracejada, fila de aperiódicas, ícones D65) e o PDF precisa ser refeito para o B.
+
+**Build e testes no fim da auditoria:** 0 warnings; `sim_tests`: 6985 checks, 0 falhas (eram 6172).
