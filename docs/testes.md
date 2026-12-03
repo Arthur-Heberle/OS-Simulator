@@ -225,6 +225,19 @@ Regra: R10 (teto do algoritmo × nº de CPUs): EDF U ≤ m; RM U ≤ m·n(2^(1/n
 | B3-7 todas recusadas | `EDF;2;1` · 1(5,4) | carrega, aviso "Nenhuma tarefa para simular", simulação termina em 0 |
 | B3-8 AddTask | t01..t04 (`EDF;2;1`), instante 2 | `AddTask` t05 recusado: "U antes = 0,8605; U com a tarefa = 1,0184 > teto EDF = m = 1", histórico intacto; aperiódica A aceita com "'A' foi aceita"; depois de `Remove` t01, t05 aceita com U = 0,6755; com `SetCpuCount` 2 t05 é aceita, e `SetCpuCount` 1/`SetDuration` depois não reavaliam (D56) |
 
+## 7e. Etapa B4 — estilo das células do Gantt (Projeto B)
+
+Decisões D59–D64. Implementado em `tests.cpp` (`testGanttCells`), sobre a função pura `ganttCellOf` (`Model.h`), que decide o estilo de cada célula (tarefa × instante). O desenho com `QPainter` não tem teste automático: é conferido nas imagens exportadas por `sim_gui --exportar` (checklist abaixo).
+
+| Caso | Esperado |
+|---|---|
+| B2-5 (professor, 2 CPUs) | em 5: SS01 `ServerRunning`, A1 e A2 `AperiodicRunning`; em 10: A2 presa ao SS sem capacidade = `Ready`, SS dormente = `None`; em 0: A1 ainda não chegou = `None`. Em **todo** instante: servidor `ServerRunning` ⇒ alguma CPU executa uma aperiódica com `servedBy` = ele; aperiódica `AperiodicRunning` ⇒ está numa CPU |
+| B2-2 (PS) | em 0: A (periódica) `Running`, PS dormente `None`; em 10: PS `ServerRunning`, C `AperiodicRunning`, B preemptada `Ready` |
+| B1-1 (sem servidor) | em 0: T1 `Running`, A `Ready`; em 2: A `AperiodicRunning` (também sem servidor, D60), T1 dormente `None` |
+| TCB montado à mão | aperiódica ou servidor `Suspended` ⇒ `Suspended`; `Terminated` ⇒ `None`; servidor `Ready` ⇒ `Ready` (D61) |
+
+**Conferência visual (PNG e SVG de `sim_gui --exportar`):** servidor executando = hachura "\" na cor dele; aperiódica/esporádica executando = cor sólida com borda tracejada preta e branca e `CPUk`; periódica = cor sólida com contorno fino; pronta = branco; CPU desligada = hachura "/" cinza; no painel de CPUs, "A1 (SS01)" quando o rótulo cabe; a legenda tem as duas entradas novas; as setas de chegada e término aparecem a cada ativação da aperiódica/esporádica (Q5); eixo Y decrescente por id (A2.5).
+
 ## 8. Qualidade de build
 
 - Compila do zero em pasta limpa seguindo só os comentários do `CMakeLists.txt`, com `-Wall -Wextra -Wpedantic` **sem warnings**.

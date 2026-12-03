@@ -6,7 +6,7 @@
 1. [Etapa B1 — Tarefas aperiódicas e esporádicas](#etapa-b1--tarefas-aperiódicas-e-esporádicas)
 2. [Etapa B2 — Servidores (BS, PS, DS, SS)](#etapa-b2--servidores-bs-ps-ds-ss)
 3. [Etapa B3 — Teste de escalonabilidade](#etapa-b3--teste-de-escalonabilidade)
-4. Etapa B4 — Visualização de servidores e aperiódicas *(a fazer)*
+4. [Etapa B4 — Visualização de servidores e aperiódicas no Gantt](#etapa-b4--visualização-de-servidores-e-aperiódicas-no-gantt)
 
 ---
 
@@ -332,3 +332,79 @@ A simulação termina no instante 155. Para comparar: **sem** as linhas sS1 e Ps
 5. **"Por que a esporádica com servidor não soma?"** Porque ela executa dentro da capacidade do servidor (B1.1), e o servidor já entrou como C_s/T_s. Somar as duas contaria a mesma banda duas vezes. Sem servidor ela concorre direto (R1) e soma C/|periodo|.
 6. **"O que acontece com uma tarefa recusada?"** Na carga, o arquivo carrega normalmente (não é erro, A3.3.7): ela aparece como "Ignorada" com o motivo, e as outras são simuladas. No `AddTask`, a edição é recusada e a mensagem mostra U antes, U com ela e o teto.
 7. **"E a aperiódica, que teste ela passa?"** Ela é avaliada, mas não soma em U: não tem período (execução única) ou usa a capacidade de um servidor que já foi testada. É a pergunta em aberto Q-B11, num único ponto (`Utilization::add`).
+
+## Etapa B4 — Visualização de servidores e aperiódicas no Gantt
+
+### 1. O que o enunciado pede
+- **B4** — o Gantt deve mostrar **claramente** quando o **servidor** está executando e quando a **aperiódica/esporádica** está executando. O enunciado sugere "um padrão de preenchimento diferente de sólido, ou uma borda diferente em espessura ou padrão de desenho".
+- **RG3** — cada elemento gráfico precisa de uma entrada na **legenda**, e deve ficar claro **em qual processador** cada tarefa executa.
+- **A2.1** continua valendo: executando = cor da tarefa; pronta = ausência de cor; suspensa = preto com outro preenchimento (pontos). **A2.4**: a imagem exportada sai do mesmo desenho da tela. **A2.5**: eixo Y decrescente por id. **Q5**: setas de chegada e de término a cada ativação.
+
+O que o B2 deixou pronto no estado (D39): a CPU executa a **própria aperiódica** (`cpus[c].taskIndex`), a aperiódica guarda o servidor que a atende (`servedBy`) e o servidor fica `Running` **sem CPU própria** (`cpu = -1`). Com a capacidade global (R7), um servidor pode atender várias aperiódicas em CPUs diferentes ao mesmo tempo. O B4 só precisou **desenhar** esse estado; o motor não mudou.
+
+### 2. O que foi feito (arquivos e funções)
+
+| Arquivo | O que mudou |
+|---|---|
+| `simulador/Model.h` | `enum class GanttCell` e `ganttCellOf(const Task&)`: a regra "estado → estilo" de cada célula, sem Qt (D63). Substituem o `Cell`/`cellOf` que eram locais do renderizador |
+| `simulador/GanttRenderer.cpp` | `drawBar` desenha os dois estilos novos; `drawHatch` ganhou cor, espessura, espaçamento e sentido (`mirrored`); `labelFits`; o painel de CPUs mostra "A1 (SS01)" e começa um trecho novo quando o servidor muda; `legendItems`/`paintLegend` têm duas entradas novas |
+| `simulador/GanttRenderer.h` | cabeçalho: B4 e D59–D64 |
+| `simulador/tests.cpp` | `testGanttCells` (20 checks) |
+
+Nenhum arquivo novo em `simulador/`, nenhuma tela nova, nenhuma opção nova. A tela, o PNG e o SVG usam as mesmas `paint`/`paintLegend`.
+
+### 3. Tabela "estado → estilo de desenho" (visão completa, A + B)
+
+| Situação | `GanttCell` | Desenho | Origem |
+|---|---|---|---|
+| periódica executando | `Running` | cor sólida, contorno fino preto, `CPUk` dentro | A2.1, D2 |
+| **servidor executando** (atende ≥ 1 aperiódica) | `ServerRunning` | branco com **hachura "\" na cor do servidor**, contorno preto, sem `CPUk` | B4, D59 |
+| **aperiódica/esporádica executando** (com ou sem servidor) | `AperiodicRunning` | cor sólida, **borda grossa tracejada preta e branca**, `CPUk` dentro | B4, D60 |
+| pronta (qualquer tipo, inclusive o servidor com trabalho e sem CPU e a aperiódica presa a um servidor sem capacidade) | `Ready` | retângulo branco com contorno | A2.1, D61 |
+| suspensa (qualquer tipo) | `Suspended` | preto pontilhado | A2.1, D61 |
+| ainda não chegou, dormente, terminada | `None` | nada | D2 |
+| CPU desligada (painel de CPUs) | — | hachura "/" cinza fina, contorno cinza | A1.2, D11 |
+| CPU executando periódica (painel de CPUs) | — | cor sólida + id | RG3 |
+| CPU executando aperiódica (painel de CPUs) | — | estilo da aperiódica + **"A1 (SS01)"** se couber; senão "A1" | RG3, D62 |
+
+Os ícones (chegada, término, perda de prazo, preempção, migração, sorteio, CPU liga/desliga, edição) e o destaque do instante atual **não mudaram**.
+
+### 4. Como ler um Gantt com servidor (exemplo do professor, cenário B2-5)
+`RM;1;2`, `SS01` (C = 5, T = 10), `A1` e `A2` aperiódicas que chegam em 5 com duração 3. Uma coluna por instante [k, k+1):
+
+| Linha | 5 | 6 | 7 | 8–14 | 15 | 16 |
+|---|---|---|---|---|---|---|
+| `SS01` | hachura | hachura | hachura | nada (dormente, sem capacidade) | hachura | nada |
+| `A2` | cor + tracejado, `CPU2` | cor + tracejado, `CPU2` | branco (pronta, presa ao SS) | branco | cor + tracejado, `CPU2` | seta ↓ (terminou) |
+| `A1` | cor + tracejado, `CPU1` | cor + tracejado, `CPU1` | cor + tracejado, `CPU1` | seta ↓ em 8 (terminou) | | |
+| CPU1 | `A1 (SS01)` | `A1 (SS01)` | `A1 (SS01)` | desligada | desligada | desligada |
+| CPU2 | `A2 (SS01)` | `A2 (SS01)` | desligada | desligada | `A2 (SS01)` | desligada |
+
+Leitura: em 5 e 6 a **mesma** hachura do SS01 coincide com **duas** aperiódicas tracejadas, uma em cada CPU: é a capacidade global (R7). Em 7 sobra capacidade 1 e só A1 continua; A2 fica branca (pronta), presa ao SS (R5). De 8 a 14 a linha do SS fica vazia, porque ele está sem capacidade. Em 15 a reposição chega e a hachura volta junto com A2. As setas ↑ verdes marcam a chegada de A1 e A2 em 5 e cada ativação do SS; as setas ↓ azuis, o fim de cada aperiódica. Na dica do mouse (tooltip), a linha do SS mostra "executando aperiódicas" e a capacidade restante; a da aperiódica mostra "atendida pelo servidor SS01".
+
+Imagens geradas na verificação (fora do Git, padrão `gantt_*.png/svg`): um arquivo com PS01 e SS01 atendendo aperiódicas em 2 CPUs (em 9 os dois servidores executam ao mesmo tempo) e o `caso-teste-rt-b-exemplo.txt` (sS1 e Ps02, 1 CPU).
+
+### 5. Decisões e justificativas (D59–D64)
+- **D59 — Servidor executando = hachura "\" na cor dele, sem `CPUk`.** É a 1ª sugestão do B4 (preenchimento não sólido). A cor continua a do servidor (A2.1). O sentido "\", a cor e as linhas grossas o separam da CPU desligada ("/" cinza fina). Não há `CPUk` porque o servidor não tem CPU própria e pode estar em várias ao mesmo tempo (R7): a CPU aparece na linha de cada aperiódica.
+- **D60 — Aperiódica/esporádica executando = cor sólida + borda grossa tracejada + `CPUk`, com ou sem servidor.** É a 2ª sugestão do B4 (borda diferente). O preenchimento sólido mantém o A2.1 e não se confunde com a suspensa (pontos pretos) nem com o servidor (hachura). O B4 fala de "aperiódicas/esporádicas executando" sem depender de servidor; um estilo que depende só do tipo da tarefa é a regra mais simples de ler. Os traços pretos vão sobre uma borda branca: numa cor escura, um traço preto sozinho sumiria (conferido no exemplo do professor, com `A01` azul-escuro).
+- **D61 — Pronta, suspensa e "nada" iguais ao A para todos os tipos.** O B4 só pede distinguir a execução. Um segundo desenho para "pronta" daria dois significados ao mesmo estado.
+- **D62 — Painel de CPUs: estilo da aperiódica + "A1 (SS01)".** O RG3 exige saber o que cada CPU executa. O nome do servidor reaproveita o rótulo existente; se não couber, fica só "A1", e o servidor se vê pela hachura no mesmo instante.
+- **D63 — Regra em `ganttCellOf` (Model.h), testada sem Qt.** O `sim_tests` não liga no Qt; com a regra no núcleo, "quem recebe qual desenho" é testado sem criar teste de imagem.
+- **D64 — Legenda com as duas entradas novas, sempre presentes.** Uma só legenda (`paintLegend`) serve à tela, ao PNG e ao SVG (RG3, A2.4).
+
+### 6. Perguntas em aberto (a confirmar com o professor; numerar ao integrar, para não colidir com as do B3)
+- A execução de uma aperiódica servida aparece em **duas linhas** ao mesmo tempo (servidor hachurado e aperiódica tracejada). O professor espera isso, ou que ela apareça só na linha do servidor, como "tarefa servidora"? Padrão: nas duas (D59, D60), porque o B4 pede para ver "quando o servidor está executando **e** quando as tarefas aperiódicas/esporádicas estão executando".
+- A aperiódica **sem servidor** (concorrendo direto, R1) também usa a borda tracejada? Padrão: sim (D60), porque o estilo depende do tipo da tarefa.
+- O estado **suspensa** não pode ser produzido pelo arquivo (Q-B1: sem mutex nem E/S), só por edição manual. O desenho é o do A (pontos pretos), conferido na legenda e no teste de `ganttCellOf`, mas não numa simulação exportada.
+
+### 7. Testes adicionados (`simulador/tests.cpp`)
+- `testGanttCells`: no exemplo do professor (B2-5), o SS01 é `ServerRunning` e A1/A2 são `AperiodicRunning` em 5; A2, presa e sem capacidade, é `Ready` em 10; em **todo** instante, um servidor `ServerRunning` tem alguma CPU executando uma aperiódica dele, e uma aperiódica `AperiodicRunning` está numa CPU. No PS (B2-2): periódica `Running`, PS `ServerRunning`, C `AperiodicRunning`, B preemptada `Ready`. Sem servidor (B1-1): a aperiódica é `AperiodicRunning` (D60). TCB montado à mão: suspensa e terminada de qualquer tipo (D61).
+- Conferência visual com `sim_gui --exportar` (PNG + SVG): ver `docs/testes.md` §7e.
+- Resultado: **6076 checks, 0 falhas** (eram 6056), build sem warnings.
+
+### 8. Como explicar na defesa
+1. **"Como eu vejo no Gantt que o servidor está executando?"** Pela hachura "\" na cor dele, na linha do servidor. Ela aparece nos instantes em que ele está `Running`, ou seja, atendendo pelo menos uma aperiódica (D39, D59). A legenda tem a entrada "Servidor executando".
+2. **"E a aperiódica? Por que não hachurada também?"** A aperiódica tem a cor sólida dela (A2.1) com borda grossa tracejada (D60). São as duas sugestões do B4, uma para cada: assim, servidor, aperiódica, periódica (sólida, contorno fino) e suspensa (pontos pretos) não se confundem.
+3. **"Em qual CPU o servidor está?"** O servidor não tem CPU própria: ele executa por meio das aperiódicas (D39), possivelmente em várias CPUs (R7). Por isso a linha dele não tem `CPUk`; a linha de cada aperiódica tem, e o painel de CPUs mostra "A1 (SS01)" (D62).
+4. **"A imagem exportada é igual à tela?"** Sim: `paint` e `paintLegend` desenham na tela, no `QImage` (PNG) e no `QSvgGenerator` (SVG). A hachura e os pontos são desenhados linha a linha, então saem iguais nos dois formatos (A2.4).
+5. **"Como vocês testaram um desenho?"** A regra que decide o estilo (`ganttCellOf`) é uma função pura do núcleo, testada no `sim_tests` (`testGanttCells`). O desenho em si foi conferido nas imagens exportadas pelo modo sem janela.
