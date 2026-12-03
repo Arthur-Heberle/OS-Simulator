@@ -15,10 +15,13 @@
 // Etapa B2: os servidores BS/PS/DS/SS tiram aperiódicas dessa fila e as
 // executam nas CPUs, gastando a capacidade (updateServers, chooseTasks,
 // dispatch, runOneTick; D39–D47).
+// Etapa B3: o AddTask passa pelo teste de escalonabilidade antes de a tarefa
+// entrar; as outras edições não reavaliam o sistema (D54, D56).
 //
 // Requisitos: A1.1, A1.2, A1.4, A1.5, A3.3 (perda de prazo), A4.3, A4.4,
-// B1.1, B1.2, B1.3, B2, B2.1, B2.2.
-// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28, D32–D48.
+// B1.1, B1.2, B1.3, B2, B2.1, B2.2, B3.
+// Decisões: D1, D3, D5, D6, D9, D10, D11, D14, D15, D16, D21, D28, D32–D48,
+// D54, D56.
 // =============================================================================
 #pragma once
 #include <cstddef>

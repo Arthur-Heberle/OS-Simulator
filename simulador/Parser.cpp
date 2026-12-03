@@ -9,6 +9,9 @@
 //   3. a primeira linha útil é a do sistema (parseSystemLine) e as demais são
 //      tarefas (parseTaskLine); cada linha é validada inteira, para o usuário
 //      ver todos os erros de uma vez;
+//   3b. cada tarefa lida passa, em ordem, pelo teste de escalonabilidade
+//      [B3] (admitTask): a recusada fica no arquivo, mas fora da simulação,
+//      com aviso e motivo (D49, D57). readConfig pula este passo;
 //   4. regras do arquivo inteiro (mínimo de 2 linhas, alguma tarefa simulável,
 //      aviso de para onde vão as aperiódicas: fila de prontos sem servidor,
 //      fila de aperiódicas com servidor).
@@ -610,14 +613,34 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
     usedColors[color] = lineNumber;
     result.config.tasks.push_back(task);
 }
+
+// Teste de escalonabilidade da tarefa que acabou de ser lida [B3] (D49, D57).
+// A carga é feita "tarefa a tarefa", na ordem do arquivo: cada tarefa é
+// testada contra as já aceitas ('admitted'). A recusada NÃO é erro do arquivo
+// (o arquivo obedece ao formato e carrega, A3.3.7): fica carregada, marcada
+// como não simulada (ignored, o mesmo mecanismo da esporádica sem instantes,
+// D31), e o usuário recebe o aviso com os números (U antes, U com ela, teto).
+void admitTask(ParseResult& result, int lineNumber, Utilization& admitted) {
+    Task& task = result.config.tasks.back();
+    if (task.ignored) return;  // já fora da simulação (esporádica sem instantes)
+    const Admission verdict = admit(result.config.algorithm, result.config.cpuCount, admitted, task);
+    if (verdict.accepted) {
+        admitted.add(task);
+        return;
+    }
+    task.ignored = true;
+    task.ignoredReason = verdict.message;
+    addMessage(result, MsgCode::TaskRefused, {std::to_string(lineNumber), verdict.message});
+}
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // Funções públicas
 // ---------------------------------------------------------------------------
 
-// Leitura do arquivo inteiro; parser::parseConfig só a protege de exceções.
-static ParseResult parseText(const std::string& text) {
+// Leitura do arquivo inteiro; parser::parseConfig e parser::readConfig só a
+// protegem de exceções. 'admission' liga o teste de escalonabilidade [B3].
+static ParseResult parseText(const std::string& text, bool admission) {
     ParseResult result;
     std::string encoding;
     std::stringstream stream(normalizeText(toUtf8(text, encoding)));
@@ -629,6 +652,7 @@ static ParseResult parseText(const std::string& text) {
     std::map<std::string, int> usedIds;
     std::map<std::string, int> usedColors;
     std::size_t colorCursor = 0;     // posição na sequência de cores automáticas
+    Utilization admitted;            // utilização das tarefas já aceitas [B3]
 
     while (std::getline(stream, line)) {
         ++lineNumber;  // conta todas as linhas: as mensagens apontam a linha do arquivo
@@ -645,13 +669,16 @@ static ParseResult parseText(const std::string& text) {
             parseSystemLine(fields, lineNumber, result);
             systemLineRead = true;
         } else {
+            const std::size_t before = result.config.tasks.size();
             parseTaskLine(fields, lineNumber, result, usedIds, usedColors, colorCursor);
             ++taskLines;
+            // Só tarefa lida sem erro passa pelo teste (com erro, nada carrega).
+            if (admission && result.config.tasks.size() > before) admitTask(result, lineNumber, admitted);
         }
     }
 
-    // Tarefas simuladas (só a esporádica sem instantes fica de fora, D31) e,
-    // entre elas, as aperiódicas/esporádicas.
+    // Tarefas simuladas (ficam de fora a esporádica sem instantes, D31, e a
+    // recusada pelo teste [B3]) e, entre elas, as aperiódicas/esporádicas.
     int simulated = 0;
     int aperiodic = 0;
     for (const Task& task : result.config.tasks) {
@@ -688,13 +715,13 @@ static ParseResult parseText(const std::string& text) {
     return result;
 }
 
-// Ponto de entrada do parser.
-ParseResult parser::parseConfig(const std::string& text) {
-    // A leitura não lança exceção em uso normal, mas um arquivo de gigabytes
-    // pode esgotar a memória. Nesse caso o usuário recebe um erro claro e nada
-    // é carregado, sem a exceção chegar à interface [A3.3.6, A5].
+// parseText protegido de exceções. A leitura não lança exceção em uso normal,
+// mas um arquivo de gigabytes pode esgotar a memória. Nesse caso o usuário
+// recebe um erro claro e nada é carregado, sem a exceção chegar à interface
+// [A3.3.6, A5].
+static ParseResult safeParse(const std::string& text, bool admission) {
     try {
-        return parseText(text);
+        return parseText(text, admission);
     } catch (const std::exception& e) {
         ParseResult result;
         addMessage(result, MsgCode::InternalError, {e.what()});
@@ -704,6 +731,16 @@ ParseResult parser::parseConfig(const std::string& text) {
         addMessage(result, MsgCode::InternalError, {"erro desconhecido"});
         return result;
     }
+}
+
+// Ponto de entrada do parser: leitura + teste de escalonabilidade [B3].
+ParseResult parser::parseConfig(const std::string& text) {
+    return safeParse(text, true);
+}
+
+// Só a leitura, sem o teste (D58): validação de campos do AddTask e testes.
+ParseResult parser::readConfig(const std::string& text) {
+    return safeParse(text, false);
 }
 
 std::string parser::serializeConfig(const Config& config) {

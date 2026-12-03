@@ -1,7 +1,8 @@
 // =============================================================================
 // Simulator.cpp — Motor da simulação (design.md §6) e classe Simulator.
 // Contrato em Simulator.h. A política dos servidores da Etapa B2 (BS, PS, DS,
-// SS) está na seção "Servidores" abaixo (D39–D47).
+// SS) está na seção "Servidores" abaixo (D39–D47). Etapa B3: o AddTask passa
+// pelo teste de escalonabilidade (admit, Scheduler.h) em applyEditTo (D54).
 // =============================================================================
 #include "Simulator.h"
 #include "Parser.h"   // regras de validação do arquivo (AddTask, SetColor)
@@ -752,9 +753,11 @@ static void releaseCpu(SystemSnapshot& s, Task& t) {
 }
 
 // Valida a tarefa nova com as regras do arquivo [A3.3] (D18): monta um texto
-// com as tarefas atuais mais a nova, lê com parseConfig e considera só as
+// com as tarefas atuais mais a nova, lê com readConfig e considera só as
 // mensagens da última linha. Id duplicado, números, cor e prazo padrão seguem
-// assim exatamente o parser.
+// assim exatamente o parser. readConfig, e não parseConfig, porque o teste de
+// escalonabilidade do AddTask é feito à parte, contra o estado atual (D54,
+// D58): o arquivo remontado teria tarefas já terminadas.
 static EditResult checkNewTask(const SystemSnapshot& s, const Task& candidate, Task& out) {
     // ';' ou quebra de linha mudariam a divisão do texto montado em campos e linhas.
     if (candidate.id.find_first_of(";\r\n") != std::string::npos ||
@@ -770,7 +773,7 @@ static EditResult checkNewTask(const SystemSnapshot& s, const Task& candidate, T
     config.cpuCount = std::max(1, std::min(MAX_CPUS, static_cast<int>(s.cpus.size())));
     config.tasks = s.tasks;
     config.tasks.push_back(candidate);
-    const ParseResult parsed = parser::parseConfig(parser::serializeConfig(config));
+    const ParseResult parsed = parser::readConfig(parser::serializeConfig(config));
 
     // A tarefa nova é a última linha do arquivo montado.
     const std::string prefix = "Linha " + std::to_string(config.tasks.size() + 1) + ": ";
@@ -1051,12 +1054,20 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
             return refuse("O ingresso da nova tarefa (" + std::to_string(added.arrival) +
                           ") não pode ficar no passado: deve ser >= " + std::to_string(now) + " (instante atual).");
         }
+        // Teste de escalonabilidade [B3] antes de a tarefa entrar (D54): contra
+        // as tarefas que ainda ocupam o sistema (não ignoradas, não terminadas),
+        // com o algoritmo e o nº de CPUs deste instante. Recusada: nada muda e
+        // a mensagem traz U antes, U com ela e o teto [A3.4, A5]. Aceita: a
+        // mesma conta vai como aviso, para o usuário ver a avaliação.
+        const Admission verdict = admit(s.algorithm, static_cast<int>(s.cpus.size()),
+                                        systemUtilization(s.tasks), added);
+        if (!verdict.accepted) return refuse(verdict.message);
         // Se for agora, é ativada neste instante; a esporádica, em ingresso + 1º instante.
         added.nextRelease = firstRelease(added);
         added.serverBudget = initialBudget(added);  // servidor novo entra com a capacidade cheia
         target = static_cast<int>(s.tasks.size());
         s.tasks.push_back(added);
-        warning = check.message;
+        warning = check.message.empty() ? verdict.message : check.message + " " + verdict.message;
         note = "adicionou a tarefa '" + added.id + "'";
         break;
     }
