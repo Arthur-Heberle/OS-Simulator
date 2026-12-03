@@ -18,10 +18,11 @@
 // Projeto B [B4]: servidor executando = hachura na cor do servidor;
 // aperiódica/esporádica executando = cor sólida com borda tracejada grossa; no
 // painel de CPUs, a aperiódica aparece como "A1 (servidor)". O estilo de cada
-// célula vem de ganttCellOf (Model.h), testada sem Qt.
+// célula vem de ganttCellOf (Model.h), testada sem Qt. Dois ícones de
+// servidor (D65): capacidade esgotada e reposição de capacidade do SS.
 //
 // Requisitos: RG3, A1.2 (CPU desligada visível), A2.1–A2.5, A4.3 (ícone de
-// sorteio), B4. Decisões: D2, D3, D4, D11, D14, D17, D39, D59–D64;
+// sorteio), B4. Decisões: D2, D3, D4, D11, D14, D17, D39, D59–D65;
 // design.md §10.
 // =============================================================================
 #pragma once

@@ -46,6 +46,7 @@ const QColor MISS_COLOR(220, 0, 0);
 const QColor PREEMPTION_COLOR(240, 140, 0);
 const QColor MIGRATION_COLOR(140, 0, 180);
 const QColor EDIT_COLOR(220, 0, 160);
+const QColor BUDGET_COLOR(0, 130, 130);  // eventos de capacidade de servidor (D65)
 const QColor CPU_ON_COLOR(0, 150, 0);
 const QColor CPU_OFF_COLOR(120, 120, 120);
 const QColor GRID_COLOR(170, 170, 170);
@@ -187,6 +188,24 @@ void drawIcon(QPainter& p, OccurrenceType type, double x, double top, double h) 
         p.drawPolygon(diamond);
         break;
     }
+    case OccurrenceType::BudgetReplenished: {  // círculo cheio verde-azulado com "+", à direita, em cima
+        const QPointF c(x + s + 3, top + s + 2);
+        p.setPen(QPen(Qt::black, 0.8));
+        p.setBrush(BUDGET_COLOR);
+        p.drawEllipse(c, s + 1, s + 1);
+        p.setPen(QPen(Qt::white, 1.6));
+        p.drawLine(c + QPointF(-s + 1, 0), c + QPointF(s - 1, 0));
+        p.drawLine(c + QPointF(0, -s + 1), c + QPointF(0, s - 1));
+        break;
+    }
+    case OccurrenceType::BudgetExhausted: {  // círculo vazado verde-azulado cortado: capacidade 0
+        const QPointF c(x + s + 3, top + h - s - 2);
+        p.setPen(QPen(BUDGET_COLOR, 1.6));
+        p.setBrush(Qt::white);
+        p.drawEllipse(c, s + 1, s + 1);
+        p.drawLine(c + QPointF(-s - 1, s + 1), c + QPointF(s + 1, -s - 1));
+        break;
+    }
     case OccurrenceType::Dispatch:  // só log: sem ícone (design.md §10)
         break;
     }
@@ -310,6 +329,8 @@ QString occurrenceName(OccurrenceType type) {
         case OccurrenceType::CpuOn:        return QStringLiteral("CPU ligada");
         case OccurrenceType::CpuOff:       return QStringLiteral("CPU desligada");
         case OccurrenceType::ManualEdit:   return QStringLiteral("edição manual");
+        case OccurrenceType::BudgetExhausted:   return QStringLiteral("capacidade do servidor esgotada");
+        case OccurrenceType::BudgetReplenished: return QStringLiteral("reposição de capacidade do servidor");
     }
     return QString();
 }
@@ -337,7 +358,7 @@ const std::vector<LegendItem>& legendItems() {
         {3, OccurrenceType::Dispatch, QStringLiteral("CPU desligada")},
         {4, OccurrenceType::Arrival, QStringLiteral("Chegada (ativação)")},
         {4, OccurrenceType::Termination, QStringLiteral("Fim de uma ocorrência")},
-        {4, OccurrenceType::TaskFinished, QStringLiteral("Fim da tarefa (10ª ocorrência)")},
+        {4, OccurrenceType::TaskFinished, QStringLiteral("Fim da tarefa (última ocorrência)")},
         {4, OccurrenceType::DeadlineMiss, QStringLiteral("Perda de prazo")},
         {4, OccurrenceType::Preemption, QStringLiteral("Preempção")},
         {4, OccurrenceType::Migration, QStringLiteral("Migração de CPU")},
@@ -345,6 +366,8 @@ const std::vector<LegendItem>& legendItems() {
         {4, OccurrenceType::CpuOn, QStringLiteral("CPU ligada")},
         {4, OccurrenceType::CpuOff, QStringLiteral("CPU desligada (evento)")},
         {4, OccurrenceType::ManualEdit, QStringLiteral("Edição manual")},
+        {4, OccurrenceType::BudgetExhausted, QStringLiteral("Capacidade do servidor esgotada")},
+        {4, OccurrenceType::BudgetReplenished, QStringLiteral("Reposição de capacidade (SS)")},
         {5, OccurrenceType::Dispatch, QStringLiteral("Instante atual")},
     };
     return items;

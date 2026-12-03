@@ -181,6 +181,7 @@ OS-Simulator/
 | D62 | Painel de CPUs com servidor (B4, RG3) | A CPU mostra a aperiódica que executa (D39) no mesmo estilo da linha dela (borda tracejada) com o rótulo **"A1 (SS01)"** se couber; senão "A1"; senão nada (como no A). Um novo trecho começa se mudar a tarefa ou o servidor | RG3: deve ficar claro qual tarefa está em cada CPU. O nome do servidor aproveita o rótulo que já existia, sem elemento novo; quando não cabe, o mesmo instante na linha do servidor está hachurado |
 | D63 | Regra "estado → estilo" (B4) | Função pura `ganttCellOf(const Task&)` + `enum class GanttCell` no `Model.h` (substituem o `Cell`/`cellOf` locais do `GanttRenderer.cpp`); testada em `testGanttCells` | O `sim_tests` não usa Qt; com a regra no núcleo, "quem recebe qual desenho" é testado sem infraestrutura de teste de imagem. O desenho de cada estilo continua em `drawBar` |
 | D64 | Legenda (B4, RG3) | Duas entradas novas, logo depois de "Executando": "Servidor executando (hachura na cor do servidor)" e "Aperiódica/esporádica executando (borda tracejada; nas CPUs: tarefa (servidor))". **Sempre presentes**, mesmo sem servidor no arquivo | RG3 exige legenda dos elementos gráficos. A legenda é uma só (`paintLegend`) para a tela, o PNG e o SVG (A2.4); deixá-la fixa evita que a tela mude de altura conforme o arquivo |
+| D65 | Eventos de capacidade dos servidores (RG3, auditoria final do B) | Dois tipos novos de ocorrência, com ícone e legenda: **capacidade esgotada** (PS/DS/SS gastou a última unidade executando aperiódicas; registrada no instante em que a capacidade passa a valer 0, em `runOneTick`) e **reposição de capacidade do SS** (em `updateServers`, quando vence uma reposição; a nota diz quanto voltou). PS e DS repõem na ativação, que já tem a seta de chegada: sem ícone de reposição. A perda da sobra do PS sem pedido pendente **não** é esgotamento (nada foi executado) | RG3: "todos os eventos importantes/relevantes … elemento gráfico distinto para cada tipo de evento". Os dois são os eventos que o professor descreve no exemplo do SS ("no instante 10 toda a capacidade do SS foi exaurida"; "no instante 15, o SS recupera as 5 u.t."), e a reposição do SS acontece fora da ativação: sem ícone próprio, o Gantt não mostrava quando a capacidade voltava (só a seta de ativação, que no SS não repõe nada) |
 
 ---
 
@@ -463,13 +464,15 @@ Estado `Running` na GUI aparece como somente leitura; os botões oferecidos são
 |---|---|---|
 | `Arrival` | seta ↑ verde | `x=k`, linha da tarefa (a **cada ativação**, Q5) |
 | `Termination` | seta ↓ azul | `x=k`, linha da tarefa (**cada ocorrência** concluída, Q5) |
-| `TaskFinished` | seta ↓ azul com barra | idem (10ª ocorrência) |
+| `TaskFinished` | seta ↓ azul com barra | idem (última ocorrência: 10ª da periódica, a única da aperiódica, a do último instante da esporádica) |
 | `DeadlineMiss` | X vermelho + linha tracejada | `x=k` (prazo absoluto) |
 | `Preemption` | triângulo laranja | `x=k`, onde a tarefa saiu da CPU |
 | `Migration` | seta dupla roxa | `x=k` |
 | `TieBreakDraw` | dado (quadrado com pontos) | `x=k`, tarefa sorteada que (re)começa (A4.3) |
 | `CpuOff` / `CpuOn` | símbolo liga/desliga cinza cortado / verde | painel de CPUs |
 | `ManualEdit` | losango magenta | `x=k`, na linha da tarefa; edição do sistema (algoritmo, CPUs…) sobre o eixo X |
+| `BudgetExhausted` | círculo vazado verde-azulado cortado | `x=k`, linha do servidor PS/DS/SS, quando a capacidade chega a 0 executando aperiódicas (D65) |
+| `BudgetReplenished` | círculo cheio verde-azulado com "+" | `x=k`, linha do SS, na reposição (início do intervalo ativo + T_s, R9) (D65) |
 | `Dispatch` | (sem ícone; só log) | — |
 
 Para ícones do mesmo instante não se cobrirem, cada tipo ocupa uma parte da faixa da linha: chegada na metade de cima, término na de baixo, X da perda de prazo e dado do sorteio nos cantos de cima, preempção/migração/edição embaixo.

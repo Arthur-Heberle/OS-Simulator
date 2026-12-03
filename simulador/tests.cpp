@@ -93,6 +93,8 @@ static const char* occurrenceName(OccurrenceType type) {
         case OccurrenceType::CpuOn:        return "CpuOn";
         case OccurrenceType::CpuOff:       return "CpuOff";
         case OccurrenceType::ManualEdit:   return "ManualEdit";
+        case OccurrenceType::BudgetExhausted:   return "BudgetExhausted";
+        case OccurrenceType::BudgetReplenished: return "BudgetReplenished";
     }
     return "?";
 }
@@ -2128,6 +2130,12 @@ static void testServerEngine() {
         CHECK(arrivalsPs.size() >= 4 && V(arrivalsPs.begin(), arrivalsPs.begin() + 4) == V({0, 10, 20, 30}));
         CHECK_EQ(countOcc(h, OccurrenceType::DeadlineMiss, PS), 0);  // servidor não "perde prazo" (D46)
         CHECK(occTicks(h, OccurrenceType::TaskFinished, PS) == V({100}));  // 10 ativações e nada pendente
+        // Eventos de capacidade (D65): esgotada em 12 por C; em 31 a sobra é
+        // perdida por falta de pedido, o que não é esgotamento; o PS repõe na
+        // ativação (ícone de chegada), sem ícone de reposição.
+        CHECK(occTicks(h, OccurrenceType::BudgetExhausted, PS) == V({12}));
+        CHECK_EQ(occNote(h, 12, OccurrenceType::BudgetExhausted, PS), std::string("capacidade 0 de 2"));
+        CHECK(occTicks(h, OccurrenceType::BudgetReplenished, PS).empty());
         CHECK(noViolations(checkInvariants(h)));
         CHECK(noViolations(checkFinalState(h)));
     }
@@ -2153,6 +2161,8 @@ static void testServerEngine() {
         CHECK(occTicks(h, OccurrenceType::Preemption, A) == V({24}));
         CHECK(occTicks(h, OccurrenceType::Termination, D) == V({25}));
         CHECK_EQ(countOccIn(h, OccurrenceType::DeadlineMiss, -1, 0, 40), 0);
+        CHECK(occTicks(h, OccurrenceType::BudgetExhausted, DS) == V({12}));  // D65
+        CHECK(occTicks(h, OccurrenceType::BudgetReplenished, DS).empty());   // repõe na ativação
         CHECK(noViolations(checkInvariants(h)));
         CHECK(noViolations(checkFinalState(h)));
     }
@@ -2183,6 +2193,11 @@ static void testServerEngine() {
         CHECK(occTicks(h, OccurrenceType::Preemption, C) == V({10}));
         CHECK(occTicks(h, OccurrenceType::Termination, C) == V({13}));   // resposta 4
         CHECK(occTicks(h, OccurrenceType::Termination, D) == V({18}));   // resposta 2
+        // Reposições fora da ativação (20, 40...) com ícone próprio (D65); a
+        // capacidade nunca chega a 0.
+        CHECK(occTicks(h, OccurrenceType::BudgetReplenished, SS) == V({29, 36}));
+        CHECK_EQ(occNote(h, 29, OccurrenceType::BudgetReplenished, SS), std::string("+2: capacidade 3 de 5"));
+        CHECK(occTicks(h, OccurrenceType::BudgetExhausted, SS).empty());
         CHECK_EQ(countOccIn(h, OccurrenceType::DeadlineMiss, -1, 0, 40), 0);
         CHECK(noViolations(checkInvariants(h)));
         CHECK(noViolations(checkFinalState(h)));
@@ -2219,6 +2234,11 @@ static void testServerEngine() {
         CHECK(h[10].tasks[SS].state == TaskState::Dormant);  // sem capacidade: não disputa CPU
         CHECK(occTicks(h, OccurrenceType::Termination, A1) == V({8}));
         CHECK(occTicks(h, OccurrenceType::Termination, A2) == V({16}));
+        // Os dois eventos que o professor descreve (D65): a capacidade se
+        // esgota (em 8, depois do último tick consumido) e volta inteira em 15.
+        CHECK(occTicks(h, OccurrenceType::BudgetExhausted, SS) == V({8}));
+        CHECK(occTicks(h, OccurrenceType::BudgetReplenished, SS) == V({15, 25}));
+        CHECK_EQ(occNote(h, 15, OccurrenceType::BudgetReplenished, SS), std::string("+5: capacidade 5 de 5"));
         CHECK_EQ(h.back().tick, 100);                        // SS: 10 ativações e nada pendente (Q-B9)
         CHECK(noViolations(checkInvariants(h)));
         CHECK(noViolations(checkFinalState(h)));

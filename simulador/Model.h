@@ -15,7 +15,7 @@
 // Requisitos: A1.2, A1.3, A2.1, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3,
 // B2, B2.1, B2.2, B4.
 // Decisões: D1, D2, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37, D39–D47,
-// D59–D61, D63.
+// D59–D61, D63, D65.
 // =============================================================================
 #pragma once
 
@@ -369,7 +369,8 @@ struct CPU {
 enum class OccurrenceType {
     Arrival,       // ocorrência entra na fila de prontos, a cada ativação (Q5)
     Termination,   // fim de uma ocorrência (Q5)
-    TaskFinished,  // fim da 10ª ocorrência: a tarefa termina [A4.4]
+    TaskFinished,  // fim da última ocorrência: a tarefa termina [A4.4] (10ª da
+                   // periódica, a única da aperiódica, a do último instante da esporádica)
     DeadlineMiss,  // prazo absoluto atingido com execução pendente [A3.3]
     Dispatch,      // tarefa (re)começa numa CPU; só no registro, sem ícone
     Preemption,    // tarefa perdeu a CPU para outra mais prioritária
@@ -377,7 +378,12 @@ enum class OccurrenceType {
     TieBreakDraw,  // escolha decidida por sorteio [A4.3]
     CpuOn,         // CPU religada [A1.2]
     CpuOff,        // CPU desligada por falta de tarefa [A1.2]
-    ManualEdit     // edição manual neste instante [A1.5.2] (D15)
+    ManualEdit,    // edição manual neste instante [A1.5.2] (D15)
+    // Eventos dos servidores [RG3, B2.1] (D65). Na PS e no DS a capacidade
+    // volta na ativação, que já tem o ícone de chegada; no SS ela volta fora
+    // da ativação (R9), e sem um ícone próprio esse instante não apareceria.
+    BudgetExhausted,   // a capacidade do PS/DS/SS chegou a 0 ao executar aperiódicas (R7, R8)
+    BudgetReplenished  // reposição da capacidade do SS: início do intervalo ativo + T_s (R9)
 };
 
 // Um evento do instante. Não tem campo de tempo: fica guardado no snapshot do

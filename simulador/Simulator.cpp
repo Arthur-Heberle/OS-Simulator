@@ -3,6 +3,8 @@
 // Contrato em Simulator.h. A política dos servidores da Etapa B2 (BS, PS, DS,
 // SS) está na seção "Servidores" abaixo (D39–D47). Etapa B3: o AddTask passa
 // pelo teste de escalonabilidade (admit, Scheduler.h) em applyEditTo (D54).
+// Eventos de capacidade dos servidores no Gantt (esgotada, reposição do SS):
+// runOneTick e updateServers (D65).
 // =============================================================================
 #include "Simulator.h"
 #include "Parser.h"   // regras de validação do arquivo (AddTask, SetColor)
@@ -160,6 +162,10 @@ bool stalled(const SystemSnapshot& s) {
      SystemSnapshot& s = current snapshot of the system
                                                        */
 void runOneTick(SystemSnapshot& s) {
+    // Capacidade de cada tarefa antes do tick, para registrar abaixo o
+    // servidor cuja capacidade acabou neste tick.
+    std::vector<Tick> budgetBefore;
+    for (const Task& task : s.tasks) budgetBefore.push_back(task.serverBudget);
     for (auto& cpu : s.cpus){
         if (cpu.taskIndex == -1){
             cpu.ticksOff++;
@@ -192,6 +198,18 @@ void runOneTick(SystemSnapshot& s) {
         // Servidor não ocupa CPU (quem ocupa é a aperiódica, D39): conta os
         // ticks em que executou por meio de pelo menos uma aperiódica.
         if (isServer(task) && task.state == TaskState::Running) task.runTicks++;
+    }
+    // Capacidade esgotada [RG3] (D65): o PS/DS/SS gastou a última unidade
+    // executando aperiódicas. O evento fica no instante seguinte (quem chama
+    // já limpou as ocorrências e vai avançar o relógio), que é quando a
+    // capacidade vale 0. A perda da capacidade do PS sem pedido pendente
+    // (updateServers) não é esgotamento: nada foi executado.
+    for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+        const Task& task = s.tasks[static_cast<std::size_t>(i)];
+        if (usesBudget(task) && budgetBefore[static_cast<std::size_t>(i)] > 0 && task.serverBudget == 0) {
+            s.occurrences.push_back(Occurrence{OccurrenceType::BudgetExhausted, i, -1,
+                                               "capacidade 0 de " + std::to_string(task.duration)});
+        }
     }
 }
 
@@ -397,10 +415,14 @@ void updateServers(SystemSnapshot& s) {
                 t.ssIntervalStart = -1;
                 t.ssConsumed = 0;
             }
-            // 2. aplica as reposições que vencem agora (nunca acima de C_s);
+            // 2. aplica as reposições que vencem agora (nunca acima de C_s),
+            //    com o ícone de reposição no Gantt [RG3] (D65);
             for (std::size_t r = 0; r < t.ssReplenishments.size();) {
                 if (t.ssReplenishments[r].at <= s.tick) {
                     t.serverBudget = std::min(capacity, t.serverBudget + t.ssReplenishments[r].amount);
+                    addOccurrence(s, OccurrenceType::BudgetReplenished, i, -1,
+                                  "+" + std::to_string(t.ssReplenishments[r].amount) + ": capacidade " +
+                                      std::to_string(t.serverBudget) + " de " + std::to_string(capacity));
                     t.ssReplenishments.erase(t.ssReplenishments.begin() + static_cast<std::ptrdiff_t>(r));
                 } else {
                     ++r;
