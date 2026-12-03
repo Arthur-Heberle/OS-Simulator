@@ -146,6 +146,8 @@ Casos extras de robustez: arquivo vazio; só espaços; 100 000 tarefas (tempo ra
 
 Gerador com semente fixa (reproduzível): 10 000 sistemas com 1–12 tarefas, `periodo ∈ [2,20]`, `duracao ∈ [1,periodo]`, `ingresso ∈ [0,10]`, `prazo ∈ [1, 2·periodo]`, 1–4 CPUs, RM ou EDF, semente aleatória. Rodar até o fim verificando as invariantes de §4 a cada snapshot. Se uma falhar, imprimir a configuração mínima (string) que reproduz.
 
+**Fuzz de edição** (`testEditFuzz`): 200 sistemas com sequências aleatórias de avançar, retroceder, pular para um instante e editar; toda recusa vem com motivo e não muda o estado, as invariantes valem em todo o histórico e a mesma sequência dá o mesmo resultado. **Versão B** (auditoria final, `testEditFuzz(…, true)`): cada sistema ganha um servidor de tipo sorteado (BS/PS/DS/SS), uma aperiódica e uma esporádica, e o `AddTask` também cria servidores e esporádicas (RG4, A1.5.2, A3.4 com os tipos do Projeto B).
+
 ## 6. Extensibilidade (A4.2)
 
 `tests.cpp` registra um escalonador `FIFO` (menor `jobs.front().release` primeiro) via `registerScheduler`, roda uma simulação com `FIFO;2;1` e confere que (a) o parser o aceita, (b) o motor executa **sem nenhuma alteração** no código de `Simulator`.

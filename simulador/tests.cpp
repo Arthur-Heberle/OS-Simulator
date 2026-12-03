@@ -1649,8 +1649,13 @@ static void testStepSpeed() {
 // sistemas aleatórios. Toda recusa deixa histórico e cursor intactos; no fim,
 // as invariantes valem em todo o histórico e repetir a sequência dá o mesmo
 // resultado (determinismo, também depois de edições).
-static void testEditFuzz(int systems) {
-    uint64_t state = 31102026;
+// Com 'projectB' (auditoria do B: RG4, A1.5.2, A3.4): cada sistema ganha um
+// servidor de tipo sorteado, uma aperiódica e uma esporádica, e o AddTask
+// também cria servidores e esporádicas, para as mesmas garantias valerem com
+// os tipos de tarefa do Projeto B.
+static void testEditFuzz(int systems, bool projectB = false) {
+    uint64_t state = projectB ? 3122026 : 31102026;
+    static const char* serverIds[] = {"BS01", "PS01", "DS01", "SS01"};
     int failures = 0;
     int accepted = 0, refused = 0;
     static const char* texts[] = {"RM", "edf", "XYZ", "FF00AA", "#33cc33", "000000", "GG0000"};
@@ -1663,6 +1668,14 @@ static void testEditFuzz(int systems) {
             text += "T" + std::to_string(i) + ";;" + std::to_string(fuzzRange(state, 0, 6)) + ";" +
                     std::to_string(fuzzRange(state, 1, period)) + ";" + std::to_string(period) + ";" +
                     std::to_string(fuzzRange(state, 1, 2 * period)) + "\n";
+        }
+        if (projectB) {
+            text += std::string(serverIds[fuzzRange(state, 0, 3)]) + ";;0;" + std::to_string(fuzzRange(state, 1, 3)) +
+                    ";" + std::to_string(fuzzRange(state, 4, 10)) + "\n";
+            text += "A;;" + std::to_string(fuzzRange(state, 0, 8)) + ";" + std::to_string(fuzzRange(state, 1, 5)) +
+                    ";0;" + std::to_string(fuzzRange(state, 0, 9)) + "\n";
+            text += "E;;" + std::to_string(fuzzRange(state, 0, 4)) + ";1;-4;" +
+                    std::to_string(fuzzRange(state, 0, 4)) + ";0,4,9\n";
         }
         // A mesma sequência é aplicada em dois simuladores (determinismo).
         const uint64_t opsSeed = fuzzNext(state);
@@ -1686,6 +1699,14 @@ static void testEditFuzz(int systems) {
                     e.newTask.duration = fuzzRange(ops, 1, 4);
                     e.newTask.period = fuzzRange(ops, 0, 12);
                     e.newTask.deadline = fuzzRange(ops, 0, 12);
+                    const int kind = projectB ? fuzzRange(ops, 0, 2) : 2;
+                    if (kind == 0) {         // servidor novo (PSxx, DSxx...)
+                        e.newTask.id = std::string(serverIds[fuzzRange(ops, 0, 3)]).substr(0, 2) + std::to_string(op);
+                        e.newTask.period = fuzzRange(ops, 3, 12);
+                    } else if (kind == 1) {  // esporádica nova
+                        e.newTask.period = -fuzzRange(ops, 2, 5);
+                        e.newTask.rawEvents = "0,5";
+                    }
                     const std::string before = fingerprint(sim);
                     const EditResult r = sim.applyEdit(e);
                     if (r.ok) {
@@ -1714,7 +1735,7 @@ static void testEditFuzz(int systems) {
     }
     CHECK_EQ(failures, 0);
     CHECK(accepted > 0 && refused > 0);
-    std::cout << "  (fuzz de edição: " << systems << " sistemas, " << accepted << " edições aceitas, "
+    std::cout << (projectB ? "  (fuzz de edição B: " : "  (fuzz de edição: ") << systems << " sistemas, " << accepted << " edições aceitas, "
               << refused << " recusadas)\n";
 }
 
@@ -2699,6 +2720,7 @@ int main(int argc, char* argv[]) {
     testRunToEnd();
     testStepSpeed();
     testEditFuzz(quick ? 30 : 200);
+    testEditFuzz(quick ? 30 : 200, true);
     testAperiodicEngine();
     testAperiodicEdits();
     testAperiodicFuzz(quick ? 100 : 1000);
