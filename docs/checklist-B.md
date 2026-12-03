@@ -13,36 +13,36 @@
 ## Requisitos gerais (obrigatórios em A e em B)
 
 ### RG1 — Tipo de sistema
-- [ ] Simula a execução de tarefas num SO multitarefa **preemptivo de tempo compartilhado**.
+- [x] Simula a execução de tarefas num SO multitarefa **preemptivo de tempo compartilhado**. *(auditoria final: RM/EDF preemptivos com aperiódicas, esporádicas e servidores; preempções conferidas em B1-1, B1-2, B2-2 a B2-5)*
 
 ### RG2 — Processadores
-- [ ] O computador simulado tem mais de um processador capaz de executar as tarefas.
-- [ ] A quantidade de processadores é configurada pelo usuário.
-- [ ] Mínimo de 1 e máximo de N processadores.
+- [x] O computador simulado tem mais de um processador capaz de executar as tarefas. *(B1-6, B2-5 e B2-6 com 2 CPUs; fuzz B1/B2 com 1–3 CPUs)*
+- [x] A quantidade de processadores é configurada pelo usuário. *(arquivo e `SetCpuCount`, também no B: B3-8)*
+- [x] Mínimo de 1 e máximo de N processadores. *(1 a 64, D12; sem mudança no B)*
 
 ### RG3 — Visualização gráfica
-- [ ] Mostra a execução das tarefas ao longo do tempo, para cada processador.
-- [ ] Todos os eventos importantes/relevantes aparecem claramente.
-- [ ] Cada tipo de evento tem um elemento gráfico distinto.
-- [ ] A visualização tem uma legenda desses elementos.
-- [ ] Indica claramente em qual processador cada tarefa está executando.
+- [x] Mostra a execução das tarefas ao longo do tempo, para cada processador. *(linha por tarefa e painel de CPUs com "A1 (SS01)", D62; PNG do exemplo do professor e do caso do professor conferidos na auditoria)*
+- [x] Todos os eventos importantes/relevantes aparecem claramente. *(chegada e término de cada ocorrência da aperiódica/esporádica, perda de prazo da aperiódica, ativação do servidor; capacidade esgotada e reposição do SS acrescentadas na auditoria, D65; B2-2 a B2-5)*
+- [x] Cada tipo de evento tem um elemento gráfico distinto. *(12 ícones, um por tipo, `drawIcon`; o despacho fica só no registro; D65)*
+- [x] A visualização tem uma legenda desses elementos. *(a mesma `paintLegend` na tela, no PNG e no SVG, D64, D65)*
+- [x] Indica claramente em qual processador cada tarefa está executando. *(`CPUk` na barra da aperiódica e painel de CPUs; o servidor, sem CPU própria, aparece hachurado, D59, D62)*
 
 ### RG4 — Controle e configuração
-- [ ] O software é configurável.
-- [ ] O usuário controla a simulação.
-- [ ] O usuário controla as características do sistema simulado.
-- [ ] É possível avançar a simulação.
-- [ ] É possível retroceder a simulação.
-- [ ] O estado atual de cada tarefa pode ser modificado manualmente em qualquer passo/estágio.
+- [x] O software é configurável. *(arquivo de configuração com os tipos do B: P13, `testParserSporadic`)*
+- [x] O usuário controla a simulação. *(passo a passo, ir para um instante e modo completo; `runToEnd` termina com servidores, fuzz B2)*
+- [x] O usuário controla as características do sistema simulado. *(`AddTask` de servidor, aperiódica e esporádica; `SetDuration` muda a capacidade do servidor; `testServerEdits`, `testAperiodicEdits`)*
+- [x] É possível avançar a simulação. *(fuzz de edição B, auditoria final)*
+- [x] É possível retroceder a simulação. *(ida e volta de 20 passos em `testServerEdits` e `testAperiodicEdits`; fuzz de edição B com retroceder e pular)*
+- [x] O estado atual de cada tarefa pode ser modificado manualmente em qualquer passo/estágio. *(edições em aperiódicas, esporádicas e servidores, recusas com motivo, D48; fuzz de edição B: 200 sistemas com servidor, aperiódica e esporádica, invariantes e determinismo)*
 
 ### RG5 — Execução sem instalação
-- [ ] Executa sem instalar biblioteca extra, software, runtime ou equivalente.
+- [x] Executa sem instalar biblioteca extra, software, runtime ou equivalente. *(auditoria final: `cmake --install` numa pasta nova e `sim_gui --exportar` com o PATH reduzido a `C:\Windows\System32`: exportou o PNG/SVG do exemplo do professor)*
 - [ ] Testado num computador limpo, sem nada instalado.
 
 ### RG6 — Comentários
-- [ ] Todo o código-fonte está comentado.
-- [ ] Os comentários explicam o que cada parte/função/componente faz.
-- [ ] Os comentários explicam as razões/justificativas de todas as decisões de implementação.
+- [x] Todo o código-fonte está comentado. *(auditoria final: `git diff entrega-A..main -- simulador/` lido; cabeçalhos da interface completados com os requisitos B)*
+- [x] Os comentários explicam o que cada parte/função/componente faz. *(funções novas do B documentadas no .h ou logo acima da definição)*
+- [x] Os comentários explicam as razões/justificativas de todas as decisões de implementação. *(citam R1–R12, D31–D65 e as perguntas em aberto no ponto único de decisão)*
 
 ---
 
