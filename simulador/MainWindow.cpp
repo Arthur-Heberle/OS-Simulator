@@ -760,20 +760,17 @@ void MainWindow::refreshState() {
     if (!ignored.empty()) html += QStringLiteral("<br><b>Ignoradas</b> (não simuladas): %1").arg(idList(s, ignored));
     html += QStringLiteral("</p>");
 
-    // [TELA 1 / E1.6d] Utilização (informativa, design.md §6). origem: duração/período das tarefas simuladas.
-    double u = 0;
-    int n = 0;
-    for (const Task& t : s.tasks) {
-        if (t.ignored || t.period <= 0) continue;
-        u += static_cast<double>(t.duration) / static_cast<double>(t.period);
-        ++n;
-    }
-    const double liuLayland = n > 0 ? n * (std::pow(2.0, 1.0 / n) - 1.0) : 1.0;
-    html += QStringLiteral("<p><b>Utilização</b> U = Σ duração/período = %1<br>"
-                           "RM, 1 CPU: escalonável se U ≤ %2 (limite de Liu-Layland para %3 tarefas)<br>"
-                           "EDF, 1 CPU: escalonável se U ≤ 1 &nbsp;·&nbsp; %4 CPUs: U ≤ %4 é condição necessária<br>"
-                           "<i>Informativo: no Projeto A nenhuma tarefa é recusada.</i></p>")
-                .arg(u, 0, 'f', 3).arg(liuLayland, 0, 'f', 3).arg(n).arg(s.cpus.size());
+    // [TELA 1 / E1.6d] Utilização. origem: systemUtilization e utilizationCeiling
+    // (Scheduler.h), as mesmas contas do teste de escalonabilidade [B3] (D50,
+    // D53), para o painel nunca discordar do teste que aceita e recusa tarefas.
+    const Utilization u = systemUtilization(s.tasks);
+    const int cpuCount = static_cast<int>(s.cpus.size());
+    const double ceiling = utilizationCeiling(s.algorithm, cpuCount, u.count());
+    html += QStringLiteral("<p><b>Utilização</b> U = %1 (%2 tarefa(s) em U; o BS, as aperiódicas e as esporádicas "
+                           "atendidas por servidor não entram)<br>"
+                           "Teto do teste de escalonabilidade (%3, %4 CPU(s)): %5. Na carga e na criação de "
+                           "tarefa, a tarefa que levaria U acima do teto é recusada.</p>")
+                .arg(u.total(), 0, 'f', 3).arg(u.count()).arg(qs(s.algorithm)).arg(cpuCount).arg(ceiling, 0, 'f', 3);
     state_->setHtml(html);
 }
 

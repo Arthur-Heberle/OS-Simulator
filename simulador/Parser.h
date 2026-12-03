@@ -21,8 +21,13 @@
 // verificação do intervalo mínimo entre eles. No Projeto A o período negativo
 // era erro (Q10: "no A é erro, no B tem suas particularidades").
 //
-// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3, B2, B2.1.
-// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37, D42; respostas Q10 e
+// Etapa B3: na carga, cada tarefa passa, na ordem do arquivo, pelo teste de
+// escalonabilidade (admit, Scheduler.h). A recusada não é erro: o arquivo
+// carrega e ela fica fora da simulação, com aviso e motivo (D49, D57).
+//
+// Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3, B2, B2.1, B3.
+// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37, D42, D49, D57, D58;
+// respostas Q10 e
 // Q12 e resposta do professor no canal da turma (26/11/2026) sobre
 // aperiódicas sem servidor.
 // =============================================================================
@@ -76,6 +81,7 @@ enum class MsgCode {
     SporadicUnsorted,
     SporadicEmpty,
     SporadicDefaultDeadline,
+    TaskRefused,
     ConvertedEncoding,
     SystemMissingValue,
     AutoColor,
@@ -143,6 +149,10 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
      {Severity::Warning, "Linha {}: a tarefa esporádica '{}' (período negativo) não tem instantes no campo 'lista_eventos' (formato: instante01,instante02,...). Sem instantes ela nunca seria ativada, então será ignorada."}},
     {MsgCode::SporadicDefaultDeadline,
      {Severity::Warning, "Linha {}: prazo da tarefa esporádica '{}' não informado (ou 0). Usando o intervalo mínimo |periodo| ({})."}},
+    // Teste de escalonabilidade [B3] (D49, D57): recusa não é erro do arquivo
+    // (A3.3.7); o segundo argumento já traz U antes, U com a tarefa e o teto.
+    {MsgCode::TaskRefused,
+     {Severity::Warning, "Linha {}: {} Ela fica carregada, mas fora da simulação; as demais tarefas seguem."}},
     {MsgCode::ConvertedEncoding,
      {Severity::Warning, "O arquivo está em {} e foi convertido para UTF-8."}},
     {MsgCode::SystemMissingValue,
@@ -172,9 +182,18 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
 // ---------------------------------------------------------------------------
 
 namespace parser {
-    // Lê o conteúdo do arquivo de configuração. Nunca lança exceção: falhas
-    // internas viram a mensagem InternalError.
+    // Lê o conteúdo do arquivo de configuração e aplica, tarefa a tarefa, o
+    // teste de escalonabilidade [B3]. É o que a interface usa ao carregar um
+    // arquivo. Nunca lança exceção: falhas internas viram a mensagem
+    // InternalError.
     ParseResult parseConfig(const std::string& text);
+
+    // Mesma leitura, sem o teste de escalonabilidade (D58). Uso interno: o
+    // AddTask valida os campos da tarefa nova com ela (o teste dele é feito
+    // contra o estado atual da simulação, não contra o arquivo remontado), e
+    // os testes montam com ela os cenários que perdem prazo de propósito
+    // (ex.: G2). O usuário não tem como pular o teste.
+    ParseResult readConfig(const std::string& text);
 
     // Texto de um arquivo de configuração a partir de uma Config, usado em
     // "Salvar configuração" [A3.1]. parseConfig(serializeConfig(c)) reproduz c

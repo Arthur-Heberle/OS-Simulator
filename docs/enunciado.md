@@ -247,12 +247,14 @@ A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`do
 | Q-B2 | Todos os requisitos do A continuam valendo no B? | Aberta | Sim (B é incremental) |
 | Q-B3 | B1.1: "periódicas ou esporádicas" = "aperiódicas ou esporádicas"? | Aberta | Assumir aperiódicas/esporádicas |
 | Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | Prazo relativo no lugar do período; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35) |
-| Q-B5 | Teste de escalonabilidade com m CPUs | **Respondida (Q14)** | Teto do algoritmo × m: EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1) (R10) |
+| Q-B5 | Teste de escalonabilidade com m CPUs | **Respondida (Q14)** | Teto do algoritmo × m: EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1) (R10). Implementado em `utilizationCeiling` (`Scheduler.cpp`, D53) |
 | Q-B6 | Capacidade global consumida em várias CPUs: vale só para o SS (o caso citado) ou também para PS/DS? | **Decidida pela equipe** (02/12/2026) | Vale para PS, DS e SS: o mesmo mecanismo de capacidade global para todos os servidores com capacidade (R7). Justificativa: coerência; o professor descreveu o SS como "uma tarefa" com capacidade global, e PS e DS também são tarefas periódicas com capacidade |
 | Q-B7 | Capacidade fracionária (prof.: "esgota em 2,5 u.t.") com tempo inteiro | Aberta | Num tick, só executam tantas aperiódicas quanto a capacidade restante permite (R8) |
 | Q-B8 | "Limite é 100. Todas as instâncias vão estar especificadas no arquivo": a que se refere? | Aberta | Nada muda no código até confirmar (R11) |
 | Q-B9 | Quando um servidor termina? A4.4 manda a periódica parar após 10 ativações, mas parar o servidor aí pode deixar aperiódica sem atendimento | Aberta | Termina com **≥ 10 ativações e nenhuma aperiódica/esporádica pendente ou futura** que ele possa atender; o BS (sem ativações) quando não há mais nada a atender. Ponto único: `serverCanFinish` em `Simulator.cpp` (D47) |
 | Q-B10 | BS com várias CPUs: quantas aperiódicas ele executa ao mesmo tempo? | Aberta | Uma por CPU que sobrou depois das candidatas (R3 + "cada CPU só pode rodar uma tarefa", R7); o BS não tem capacidade (D42) |
+| Q-B11 | B3 manda avaliar também as **aperiódicas**, mas o capítulo não traz teste de aceitação para elas (remete a [But97]). Como avaliar? | Aberta | A aperiódica passa pelo teste e é **aceita**, sem somar em U: sem servidor tem uma única execução (sem utilização de longo prazo); com servidor é atendida pela capacidade dos servidores, que já foi testada. Ponto único: `Utilization::add` em `Scheduler.cpp` (D51) |
+| Q-B12 | O teste roda só quando uma tarefa entra (carga e `AddTask`) ou também em outras edições (duração, período, nº de CPUs, algoritmo)? | Aberta | Só quando uma tarefa entra: o B3 fala em "antes de qualquer tarefa ser aceita". As outras edições não reavaliam nem retiram tarefas (D56) |
 | — | Qt standalone (pasta com DLLs) | **Respondida (Q9)** | Opção A (D26) |
 | — | Papel do quantum | **Respondida (Q4)** | Ler/guardar; RM/EDF ignoram |
 
