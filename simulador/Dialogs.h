@@ -12,8 +12,12 @@
 // Os comentários "[TELA x / Ey] origem: ..." numeram cada elemento visual e
 // indicam de onde vem a informação exibida (base do PDF das telas).
 //
-// Requisitos: A1.5.2, A3.1, A3.2, A3.3.6, A3.4, A4.4, A5, A1.2.
-// Decisões: D7, D8, D15, D17, D18, design.md §9 e §11.
+// Projeto B: o tipo da tarefa vem do sinal do período (0 = aperiódica,
+// negativo = esporádica, com os instantes em lista_eventos); na edição, o
+// período de uma aperiódica/esporádica não muda, porque define o tipo (D36).
+//
+// Requisitos: A1.5.2, A3.1, A3.2, A3.3.6, A3.4, A4.4, A5, A1.2, B1.2, B1.3.
+// Decisões: D7, D8, D15, D17, D18, D31, D32, D36, design.md §9 e §11.
 // =============================================================================
 #pragma once
 

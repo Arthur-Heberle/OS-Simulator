@@ -1,6 +1,6 @@
 // =============================================================================
 // GanttRenderer.cpp — Desenho do Gantt, exportação PNG/SVG e widget.
-// Contrato e requisitos em GanttRenderer.h.
+// Contrato e requisitos (A2.x, RG3, B4) em GanttRenderer.h.
 // =============================================================================
 
 #include "GanttRenderer.h"

@@ -1,5 +1,5 @@
 // =============================================================================
-// MainWindow.cpp — Tela 1 (janela principal). Contrato em MainWindow.h.
+// MainWindow.cpp — Tela 1 (janela principal). Contrato e requisitos (A e B) em MainWindow.h.
 // Os comentários "[TELA x / Ey] origem: ..." numeram cada elemento visual e
 // indicam de onde vem a informação exibida (base do PDF das telas).
 // =============================================================================
