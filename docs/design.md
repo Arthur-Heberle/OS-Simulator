@@ -78,7 +78,7 @@ OS-Simulator/
 ```
 OS-Simulator/
   .gitignore  .gitattributes  CLAUDE.md
-  simulador/                 <- EXATAMENTE o que vai ao Moodle (≤ 18 arquivos, SEM subpastas)
+  simulador/                 <- EXATAMENTE o que vai ao Moodle (≤ 19 arquivos; 18 no A, SEM subpastas)
     CMakeLists.txt
     Model.h                  (enums, Task, Job, CPU, Occurrence, SystemSnapshot, Config, Edit)
     Parser.h  Parser.cpp
@@ -139,7 +139,7 @@ OS-Simulator/
 | D20 | Código único A+B | Uma só árvore; entrega do A = tag `entrega-A`; B continua dali. Sem `Project-A/` e `Project-B/` | O B complementa o A; duas pastas geram divergência |
 | D21 | Estado e `Simulator` | `SystemSnapshot` carrega todo o estado; `Simulator` guarda `history` + `cursor` + validação (e, para a edição, a `Config` carregada e as edições feitas em cada instante, §9); ativação, despacho, perda de prazo, conclusão e edição são funções livres | Snapshot = cópia; retroceder = mexer no cursor; cada regra testável isolada |
 | D22 | Build | CMake com `simcore` + `sim_tests` + `sim_gui` | Ver §2 |
-| D23 | Layout de entrega | `simulador/` plano, ≤ 18 arquivos, sem subpastas, includes planos | Moodle não aceita pastas nem zip; o que compila no Git é o que o professor recebe |
+| D23 | Layout de entrega | `simulador/` plano, ≤ 19 arquivos (18 no A; 19 no B com o `exemplo_b.txt`), sem subpastas, includes planos | Moodle não aceita pastas nem zip; o que compila no Git é o que o professor recebe |
 | D24 | Nomes | Manter os do repositório: `Task`, `CPU`, `SystemSnapshot`, `Occurrence`; PascalCase, `.h/.cpp`; `Model.h` reúne as structs | Menos arquivos; respeita o trabalho já feito |
 | D25 | Ordem de trabalho | Núcleo primeiro; em paralelo apenas o teste de Qt standalone e o renderizador sobre dados falsos | O maior risco técnico (empacotar Qt) independe do motor; o `SystemSnapshot` precisa nascer pensando no que o Gantt consome |
 | D26 | Standalone | **Opção A: Qt dinâmico + deploy** (pasta com `.exe`+DLLs+plugins). Testar em VM/máquina sem Qt e com `PATH` mínimo | Resposta do professor (Q9). Qt estático foi descartado: compilar Qt é lento e não traz ganho agora |

@@ -17,7 +17,7 @@ Simulador de escalonamento de tempo real (RM/EDF) com N CPUs, Gantt gráfico, pa
 C++17 · Qt 6 (Widgets + Svg) só na interface · CMake · Qt dinâmico + deploy em `dist/` (o professor confirmou que pasta com `.exe` + DLLs atende, desde que não exija instalar o Qt). Núcleo (`Model`, `Parser`, `Scheduler`, `Simulator`) é C++ puro, **sem Qt**, e compila como biblioteca `simcore`.
 
 ## Regras inegociáveis
-- Entrega: **`simulador/` plano, ≤ 18 arquivos, sem subpastas, sem zip** (zip = nota ZERO; Moodle limita a 20 anexos). Includes planos (`#include "Model.h"`).
+- Entrega: **`simulador/` plano, ≤ 19 arquivos (18 no A; 19 no B, com o exemplo_b.txt), sem subpastas, sem zip** (zip = nota ZERO; Moodle limita a 20 anexos). Includes planos (`#include "Model.h"`).
 - **Todo** arquivo e função comentados, explicando o **quê e o porquê** (RG6); cabeçalho em cada arquivo com requisitos (`A1.2`…) e decisões (`D10`…). Identificadores em inglês. Comentários em **português** é o padrão da dupla; trechos já escritos em inglês (código do Arthur) podem ficar em inglês: o que importa é explicar.
 - **Determinismo total:** sem relógio real, `rand()`, ponteiros como chave. Sorteio de desempate = hash sem estado (D14).
 - Todo estado mutável em `SystemSnapshot` (copiável, **sem ponteiros**, índices). Regras = funções livres. **Não usar `std::deque`** nos `Job`s.

@@ -105,6 +105,12 @@ Teto pela resposta do professor (R10): EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1)
 - [x] Usa um elemento visual distinto, como preenchimento não sólido ou borda de espessura/padrão diferente (sugestão do enunciado). *(as duas sugestões: preenchimento hachurado no servidor, borda tracejada grossa na aperiódica; distintos do pontilhado preto da suspensa e da hachura cinza da CPU desligada, D59–D61)*
 - [x] A legenda inclui esses novos elementos (herdado do RG3). *(duas entradas novas, sempre presentes, na tela, no PNG e no SVG, D64)*
 
+### Entrega (mesmas regras do A)
+- [x] PDF com todas as telas, cada elemento visual e a origem da informação: `telas_projeto_b.pdf` (substitui o do A).
+- [x] Exemplo de configuração do B: `exemplo_b.txt` (PS, SS, aperiódicas, esporádica e uma recusa do B3), explicado no PDF.
+- [x] `simulador/` com 19 arquivos, sem subpastas, sem zip; build do zero sem warnings, `sim_tests` verde, `dist/` com PATH reduzido (06/12/2026).
+- [ ] Upload no Moodle, arquivo por arquivo.
+
 ---
 
 ## Pendências a confirmar com o professor
