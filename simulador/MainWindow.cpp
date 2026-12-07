@@ -750,27 +750,52 @@ void MainWindow::refreshState() {
         std::sort(v.begin(), v.end(), [&s](int a, int b) { return naturalIdLess(s.tasks[a].id, s.tasks[b].id); });
     };
     for (auto* v : {&running, &dormant, &suspended, &notArrived, &terminated, &ignored}) byId(*v);
+    // Aperiódica/esporádica pronta e presa a um servidor que não a executa
+    // agora (B2.2, R5): não está em nenhuma fila global, porque só aquele
+    // servidor pode atendê-la. A linha diz por que ela espera com CPU livre:
+    // o servidor está sem capacidade ou perdeu a CPU para tarefas mais
+    // prioritárias (B1.1: aperiódica só executa pelo servidor). origem:
+    // Task::state, Task::servedBy e Task::serverBudget do servidor.
+    // A linha fica logo abaixo da fila de aperiódicas, de onde essas tarefas saíram.
+    QStringList held;
+    for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+        const Task& t = s.tasks[i];
+        if (t.ignored || t.state != TaskState::Ready || t.servedBy < 0) continue;
+        const Task& server = s.tasks[t.servedBy];
+        const QString why = usesBudget(server) && server.serverBudget == 0 ? QStringLiteral("sem capacidade")
+                                                                           : QStringLiteral("sem CPU");
+        held << QStringLiteral("%1 (%2 %3)").arg(qs(t.id).toHtmlEscaped(), qs(server.id).toHtmlEscaped(), why);
+    }
+    held.sort();
+    const QString heldLine = held.empty() ? QString()
+        : QStringLiteral("<b>Presas a um servidor, esperando</b> (B2.2): %1<br>").arg(held.join(QStringLiteral(", ")));
     // origem da fila de aperiódicas: SystemSnapshot::aperiodicQueue (B1.1, D34).
     html += QStringLiteral("<p><b>Fila de prontos (global, em ordem):</b> %1<br>"
-                           "<b>Fila de aperiódicas/esporádicas (em ordem):</b> %7<br><b>Executando:</b> %2<br>"
+                           "<b>Fila de aperiódicas/esporádicas (em ordem):</b> %7<br>%8<b>Executando:</b> %2<br>"
                            "<b>Dormentes</b> (esperando a próxima ativação): %3<br><b>Suspensas:</b> %4<br>"
                            "<b>Ainda não chegaram:</b> %5<br><b>Terminadas:</b> %6")
                 .arg(idList(s, s.readyQueue), idList(s, running), idList(s, dormant), idList(s, suspended),
-                     idList(s, notArrived), idList(s, terminated), idList(s, s.aperiodicQueue));
+                     idList(s, notArrived), idList(s, terminated), idList(s, s.aperiodicQueue), heldLine);
     if (!ignored.empty()) html += QStringLiteral("<br><b>Ignoradas</b> (não simuladas): %1").arg(idList(s, ignored));
     html += QStringLiteral("</p>");
 
-    // [TELA 1 / E1.6d] Utilização. origem: systemUtilization e utilizationCeiling
-    // (Scheduler.h), as mesmas contas do teste de escalonabilidade [B3] (D50,
-    // D53), para o painel nunca discordar do teste que aceita e recusa tarefas.
+    // [TELA 1 / E1.6d] Utilização. origem: systemUtilization, Utilization::load
+    // e Utilization::ceiling (Scheduler.h), as mesmas contas do teste de
+    // escalonabilidade [B3] (D50, D53, D68), para o painel nunca discordar do
+    // teste que aceita e recusa tarefas.
     const Utilization u = systemUtilization(s.tasks);
     const int cpuCount = static_cast<int>(s.cpus.size());
-    const double ceiling = utilizationCeiling(s.algorithm, cpuCount, u.count());
+    const double ceiling = u.ceiling(s.algorithm, cpuCount);
+    // No RM com Deferrable Server, o DS vai para o teto (eq. [19] do capítulo).
+    const bool dsInCeiling = s.algorithm == "RM" && u.dsCount > 0;
     html += QStringLiteral("<p><b>Utilização</b> U = %1 (%2 tarefa(s) em U; o BS, as aperiódicas e as esporádicas "
-                           "atendidas por servidor não entram)<br>"
+                           "atendidas por servidor não entram%6)<br>"
                            "Teto do teste de escalonabilidade (%3, %4 CPU(s)): %5. Na carga e na criação de "
                            "tarefa, a tarefa que levaria U acima do teto é recusada.</p>")
-                .arg(u.total(), 0, 'f', 3).arg(u.count()).arg(qs(s.algorithm)).arg(cpuCount).arg(ceiling, 0, 'f', 3);
+                .arg(u.load(s.algorithm), 0, 'f', 3).arg(u.count()).arg(qs(s.algorithm)).arg(cpuCount).arg(ceiling, 0, 'f', 3)
+                .arg(dsInCeiling ? QStringLiteral("; no RM, os Deferrable Servers (U_DS = %1) ficam no teto, "
+                                                  "pela eq. [19] do capítulo").arg(u.dsSum, 0, 'f', 3)
+                                 : QString());
     state_->setHtml(html);
 }
 
@@ -877,7 +902,16 @@ void MainWindow::refreshDetail() {
     }
     // Etapa B2 (D39): capacidade do servidor e servidor da aperiódica [A1.5.1].
     if (usesBudget(t)) html += QStringLiteral("<br>Capacidade restante: %1 de %2").arg(t.serverBudget).arg(t.duration);
-    if (t.servedBy >= 0) html += QStringLiteral("<br>Atendida pelo servidor %1").arg(qs(sim_.current().tasks[t.servedBy].id).toHtmlEscaped());
+    if (t.servedBy >= 0) {
+        const Task& server = sim_.current().tasks[t.servedBy];
+        html += QStringLiteral("<br>Atendida pelo servidor %1").arg(qs(server.id).toHtmlEscaped());
+        // Presa ao servidor e fora da CPU (R5): diz o que ela espera (B2.2).
+        if (t.state == TaskState::Ready) {
+            html += usesBudget(server) && server.serverBudget == 0
+                        ? QStringLiteral(" — esperando a capacidade do servidor voltar")
+                        : QStringLiteral(" — esperando o servidor ganhar uma CPU");
+        }
+    }
     if (const Job* job = currentJob(t); job && !isServer(t)) {
         html += QStringLiteral("<br>Ocorrência atual (nº %1): restam %2 de %3; prazo absoluto %4%5")
                     .arg(t.completed + 1).arg(job->remaining).arg(job->duration).arg(deadlineText(*job))
