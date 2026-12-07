@@ -1,9 +1,9 @@
 // =============================================================================
 // Scheduler.cpp — RM, EDF, critérios de desempate [A4.3], registro de
 // algoritmos [A4.2] e hash do sorteio (D14). Contrato em Scheduler.h.
-// Etapa B1: chave RM da aperiódica/esporádica sem servidor (Q-B4, D35).
+// Etapa B1: chave RM da aperiódica/esporádica sem servidor (Q-B4, D35, D67).
 // Etapa B3: teste de escalonabilidade (Utilization, utilizationCeiling,
-// admit; D49–D58).
+// admit; D49–D58); Deferrable Server no RM pela eq. [19] do capítulo (D68).
 // =============================================================================
 #include "Scheduler.h"
 #include <algorithm>
@@ -17,12 +17,17 @@
 // canal da turma, 26/11/2026), mas a aperiódica não tem período (0) e o da
 // esporádica é negativo.
 // PERGUNTA EM ABERTO Q-B4: que prioridade RM dar a uma aperiódica/esporádica?
-// Padrão adotado (D35): o prazo relativo faz o papel do período na ordenação
-// (na esporádica, por padrão, |periodo|, D33); sem prazo (0, D32) ela fica com
-// a menor prioridade possível (NO_DEADLINE). Único ponto de decisão.
+// Padrão adotado (D35, revisto na D67), único ponto de decisão:
+//  - esporádica: o intervalo mínimo |periodo| faz o papel do período. É a
+//    mesma conta do teste de escalonabilidade (U = C/|periodo|, capítulo
+//    §2.3.3) e a atribuição RM que o capítulo usa para a esporádica (p. 57:
+//    "as prioridades ... são determinadas seguindo uma atribuição RM");
+//  - aperiódica: não tem período; o prazo relativo faz esse papel e, sem prazo
+//    (0, D32), ela fica com a menor prioridade possível (NO_DEADLINE).
 static Tick rmKey(const Task& t) {
-    if (!isAperiodicKind(t)) return t.period;
-    return t.deadline > 0 ? t.deadline : NO_DEADLINE;
+    if (t.kind == TaskKind::Sporadic) return std::llabs(t.period);
+    if (t.kind == TaskKind::Aperiodic) return t.deadline > 0 ? t.deadline : NO_DEADLINE;
+    return t.period;
 }
 // EDF: prazo absoluto da ocorrência corrente. Vale também para a aperiódica
 // (NO_DEADLINE se sem prazo: fica atrás de todas) e para a esporádica.
@@ -150,7 +155,7 @@ uint64_t tieHash(uint64_t seed, Tick now, int taskIndex) {
 }
 
 // ---------------------------------------------------------------------------
-// Teste de escalonabilidade [B3] (D49–D58)
+// Teste de escalonabilidade [B3] (D49–D58, D68)
 // ---------------------------------------------------------------------------
 
 // Tolerância das comparações em ponto flutuante: U igual ao teto (ex.: EDF
@@ -193,6 +198,12 @@ void Utilization::add(const Task& t) {
     if (share > 0) {
         fixedSum += share;
         ++fixedCount;
+        // O DS fica também numa soma própria: no RM ele não entra em U, e sim
+        // no teto da eq. [19] do capítulo (D68).
+        if (t.server == ServerType::DS) {
+            dsSum += share;
+            ++dsCount;
+        }
     }
 }
 
@@ -204,6 +215,29 @@ double Utilization::total() const {
 // aperiódicas e o BS não são "tarefas da fórmula", porque não somam nada.
 int Utilization::count() const {
     return fixedCount + (serverPresent ? 0 : sporadicCount);
+}
+
+// RM com Deferrable Server: o capítulo (p. 53) diz que o efeito do DS "não é
+// captado pelo teste do RM" e troca o teste pela eq. [19] (D68).
+static bool rmWithDs(const std::string& algorithm, const Utilization& u) {
+    return algorithm == "RM" && u.dsCount > 0;
+}
+
+double Utilization::load(const std::string& algorithm) const {
+    // Eq. [19]: U_P é a carga periódica SEM o DS; o DS entra no teto.
+    return rmWithDs(algorithm, *this) ? total() - dsSum : total();
+}
+
+double Utilization::ceiling(const std::string& algorithm, int cpuCount) const {
+    if (rmWithDs(algorithm, *this)) {
+        // Eq. [19] do capítulo, U_P <= ln((U_DS + 2)/(2·U_DS + 1)), vezes o nº
+        // de CPUs (R10). Com mais de um DS, U_DS é a soma deles: a equação é
+        // de um DS só, e somar as capacidades trata os DS como um DS maior,
+        // o caso que mais interfere nas periódicas.
+        const double m = std::max(1, cpuCount);
+        return m * std::log((dsSum + 2.0) / (2.0 * dsSum + 1.0));
+    }
+    return utilizationCeiling(algorithm, cpuCount, count());
 }
 
 Utilization systemUtilization(const std::vector<Task>& tasks) {
@@ -241,32 +275,41 @@ static std::string decimal(double x) {
 }
 
 // Como a tarefa entra (ou por que não entra) em U, com a conta [A5].
-// 'serverPresent' = há servidor no conjunto com a tarefa.
-static std::string shareText(const Task& t, bool serverPresent) {
+// 'with' = o conjunto já com a tarefa.
+static std::string shareText(const Task& t, const std::string& algorithm, const Utilization& with) {
     const std::string c = std::to_string(t.duration);
     if (t.server == ServerType::BS) {
         return "Background Server: não entra em U (R3: executa só nas CPUs que nenhuma outra tarefa usa)";
+    }
+    if (t.server == ServerType::DS && rmWithDs(algorithm, with)) {
+        return "Deferrable Server: U_DS = C_s/T_s = " + c + "/" + std::to_string(t.period) + " = " +
+               decimal(fixedShare(t)) + "; no RM o DS não entra em U, e sim no teto (eq. [19] do capítulo)";
     }
     if (isServer(t)) {
         return "servidor: C_s/T_s = " + c + "/" + std::to_string(t.period) + " = " + decimal(fixedShare(t));
     }
     if (t.kind == TaskKind::Aperiodic) {
-        return serverPresent ? "aperiódica atendida pela capacidade dos servidores (já testada): não entra em U"
-                             : "aperiódica sem servidor, execução única: não entra em U";
+        return with.serverPresent ? "aperiódica atendida pela capacidade dos servidores (já testada): não entra em U"
+                                  : "aperiódica sem servidor, execução única: não entra em U";
     }
     if (t.kind == TaskKind::Sporadic) {
-        return serverPresent ? "esporádica atendida pelos servidores: não entra em U (B1.1)"
-                             : "esporádica sem servidor: C/|periodo| = " + c + "/" +
-                                   std::to_string(std::llabs(t.period)) + " = " + decimal(sporadicShare(t));
+        return with.serverPresent ? "esporádica atendida pelos servidores: não entra em U (B1.1)"
+                                  : "esporádica sem servidor: C/|periodo| = " + c + "/" +
+                                        std::to_string(std::llabs(t.period)) + " = " + decimal(sporadicShare(t));
     }
     return "C/T = " + c + "/" + std::to_string(t.period) + " = " + decimal(fixedShare(t));
 }
 
-// Fórmula do teto com os números (D53).
-static std::string ceilingText(const std::string& algorithm, int m, int n, double ceiling) {
+// Fórmula do teto com os números (D53, D68).
+static std::string ceilingText(const std::string& algorithm, int m, const Utilization& u, double ceiling) {
     const std::string mText = std::to_string(m);
+    if (rmWithDs(algorithm, u)) {
+        const std::string ds = decimal(u.dsSum);
+        return "teto RM com Deferrable Server (eq. [19] do capítulo) = m·ln((U_DS + 2)/(2·U_DS + 1)) = " + mText +
+               "·ln((" + ds + " + 2)/(2·" + ds + " + 1)) = " + decimal(ceiling);
+    }
     if (algorithm == "RM") {
-        const std::string nText = std::to_string(std::max(1, n));
+        const std::string nText = std::to_string(std::max(1, u.count()));
         return "teto RM = m·n(2^(1/n) − 1) = " + mText + "·" + nText + "·(2^(1/" + nText + ") − 1) = " +
                decimal(ceiling);
     }
@@ -279,25 +322,28 @@ Admission admit(const std::string& algorithm, int cpuCount, const Utilization& a
     Utilization with = accepted;
     with.add(candidate);
     const int m = std::max(1, cpuCount);
-    const double before = accepted.total();
-    const double after = with.total();
-    const double ceiling = utilizationCeiling(algorithm, m, with.count());
-
-    // Recusa só quem aumenta U e leva U acima do teto (D55). Quem não aumenta
-    // U (aperiódica, BS, esporádica com servidor, servidor que tira a parcela
-    // das esporádicas) não piora o sistema, então é aceito.
-    const bool raises = after > before + ADMISSION_EPSILON;
-    Admission result;
-    result.accepted = !raises || after <= ceiling + ADMISSION_EPSILON;
+    const double before = accepted.load(algorithm);
+    const double after = with.load(algorithm);
+    const double ceilingBefore = accepted.ceiling(algorithm, m);
+    const double ceiling = with.ceiling(algorithm, m);
     const bool fits = after <= ceiling + ADMISSION_EPSILON;
+
+    // Recusa só quem piora o sistema e não cabe (D55, D68). Piorar = diminuir
+    // a folga (teto − U): aumentar U ou, no RM com DS, baixar o teto da eq.
+    // [19]. Quem não piora (aperiódica, BS, esporádica com servidor, servidor
+    // que tira a parcela das esporádicas) é aceito.
+    const bool worse = (after - ceiling) > (before - ceilingBefore) + ADMISSION_EPSILON;
+    Admission result;
+    result.accepted = fits || !worse;
+    const std::string uName = rmWithDs(algorithm, with) ? "U periódica (sem os DS)" : "U";
     result.message = "Teste de escalonabilidade (" + algorithm + ", m = " + std::to_string(m) +
                      " CPU(s), n = " + std::to_string(with.count()) + "): a tarefa '" + candidate.id + "' foi " +
                      (result.accepted ? "aceita" : "recusada") + ". Parcela: " +
-                     shareText(candidate, with.serverPresent) + ". U antes = " + decimal(before) +
-                     "; U com a tarefa = " + decimal(after) + (fits ? " <= " : " > ") +
-                     ceilingText(algorithm, m, with.count(), ceiling) + ".";
+                     shareText(candidate, algorithm, with) + ". " + uName + " antes = " + decimal(before) +
+                     "; " + uName + " com a tarefa = " + decimal(after) + (fits ? " <= " : " > ") +
+                     ceilingText(algorithm, m, with, ceiling) + ".";
     // Caso raro: o sistema já passou do teto por uma edição que não reavalia
-    // (D56), e a tarefa nova não aumenta U.
-    if (result.accepted && !fits) result.message += " A tarefa não aumenta U, por isso foi aceita.";
+    // (D56), e a tarefa nova não o piora.
+    if (result.accepted && !fits) result.message += " A tarefa não piora o sistema, por isso foi aceita.";
     return result;
 }

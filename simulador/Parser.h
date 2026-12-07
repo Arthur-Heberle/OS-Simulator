@@ -18,15 +18,16 @@
 //
 // Projeto B (Etapa B1): período 0 = tarefa aperiódica [B1.2]; período
 // negativo = tarefa esporádica [B1.3], com os instantes em lista_eventos e a
-// verificação do intervalo mínimo entre eles. No Projeto A o período negativo
-// era erro (Q10: "no A é erro, no B tem suas particularidades").
+// verificação do intervalo mínimo entre eles: a esporádica que o viola fica
+// carregada, mas fora da simulação, com aviso (D70). No Projeto A o período
+// negativo era erro (Q10: "no A é erro, no B tem suas particularidades").
 //
 // Etapa B3: na carga, cada tarefa passa, na ordem do arquivo, pelo teste de
 // escalonabilidade (admit, Scheduler.h). A recusada não é erro: o arquivo
 // carrega e ela fica fora da simulação, com aviso e motivo (D49, D57).
 //
 // Requisitos: A3.2, A3.3, A3.3.1–A3.3.7, A4.1, A5, B1.2, B1.3, B2, B2.1, B3.
-// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37, D42, D49, D57, D58;
+// Decisões: D4, D8, D12, D17, D18, D29, D30, D31–D35, D37, D42, D49, D57, D58, D70;
 // respostas Q10 e
 // Q12 e resposta do professor no canal da turma (26/11/2026) sobre
 // aperiódicas sem servidor.
@@ -70,7 +71,6 @@ enum class MsgCode {
     TaskDuplicateId,
     InvalidColor,
     SporadicInvalidInstant,
-    SporadicMinInterval,
 
     // Avisos: o item recebe um valor padrão ou é ignorado, e o arquivo carrega
     NoValidTasks,
@@ -80,6 +80,8 @@ enum class MsgCode {
     ServerBackground,
     SporadicUnsorted,
     SporadicEmpty,
+    SporadicMinInterval,
+    SporadicIgnored,
     SporadicDefaultDeadline,
     TaskRefused,
     ConvertedEncoding,
@@ -124,15 +126,13 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
     // instantes relativos ao ingresso.
     {MsgCode::SporadicInvalidInstant,
      {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: o campo 'lista_eventos' da tarefa esporádica '{}' tem o instante inválido '{}' (cada instante deve ser um número inteiro entre 0 e {}, relativo ao ingresso, e os instantes são separados por vírgula, ex.: 0,5,12)."}},
-    {MsgCode::SporadicMinInterval,
-     {Severity::Error, "Linha {}: a tarefa não pode ser adicionada. Motivo: no campo 'lista_eventos' da tarefa esporádica '{}', os instantes {} e {} estão a {} tick(s) um do outro, menos que o intervalo mínimo |periodo| = {} entre duas ocorrências consecutivas."}},
 
     {MsgCode::NoValidTasks,
      {Severity::Warning, "Nenhuma tarefa para simular: todas as tarefas do arquivo foram ignoradas (o motivo de cada uma está no aviso da sua linha). A simulação termina no instante 0."}},
     // Sem servidor: concorrem direto com as periódicas (resposta do professor
     // no canal da turma, 26/11/2026) (D35). Aviso só informativo.
     {MsgCode::AperiodicDirect,
-     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e nenhum servidor (BSxx, PSxx, DSxx ou SSxx): elas concorrem pela CPU diretamente com as periódicas, na mesma fila de prontos. No RM, a prioridade delas vem do prazo relativo (sem prazo = menor prioridade)."}},
+     {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e nenhum servidor (BSxx, PSxx, DSxx ou SSxx): elas concorrem pela CPU diretamente com as periódicas, na mesma fila de prontos. No RM, a esporádica tem a prioridade do intervalo mínimo |periodo| e a aperiódica, a do prazo relativo (sem prazo = menor prioridade)."}},
     // Com servidor: esperam na fila de aperiódicas [B1.1, B2.2] (D34, D38).
     {MsgCode::AperiodicWaitServer,
      {Severity::Warning, "O arquivo tem {} tarefa(s) aperiódica(s)/esporádica(s) e servidor(es) ({}): elas esperam na fila de aperiódicas e são executadas pelos servidores, sem disputar a CPU com as periódicas."}},
@@ -147,6 +147,13 @@ inline const std::map<MsgCode, MessageInfo> MESSAGES = {
      {Severity::Warning, "Linha {}: os instantes da tarefa esporádica '{}' não estavam em ordem crescente e foram ordenados: {}."}},
     {MsgCode::SporadicEmpty,
      {Severity::Warning, "Linha {}: a tarefa esporádica '{}' (período negativo) não tem instantes no campo 'lista_eventos' (formato: instante01,instante02,...). Sem instantes ela nunca seria ativada, então será ignorada."}},
+    // Verificação do tempo mínimo [B1.3] (D70): cada violação é listada e a
+    // tarefa fica carregada, mas fora da simulação (SporadicIgnored). Não é
+    // erro do arquivo, para o resto do arquivo carregar [A3.3.7].
+    {MsgCode::SporadicMinInterval,
+     {Severity::Warning, "Linha {}: no campo 'lista_eventos' da tarefa esporádica '{}', os instantes {} e {} estão a {} tick(s) um do outro, menos que o intervalo mínimo |periodo| = {} entre duas ocorrências consecutivas (B1.3)."}},
+    {MsgCode::SporadicIgnored,
+     {Severity::Warning, "Linha {}: a tarefa esporádica '{}' viola a propriedade de tempo mínimo entre ocorrências, então fica carregada, mas fora da simulação; as demais tarefas seguem. Corrija os instantes ou o |periodo| para simulá-la."}},
     {MsgCode::SporadicDefaultDeadline,
      {Severity::Warning, "Linha {}: prazo da tarefa esporádica '{}' não informado (ou 0). Usando o intervalo mínimo |periodo| ({})."}},
     // Teste de escalonabilidade [B3] (D49, D57): recusa não é erro do arquivo

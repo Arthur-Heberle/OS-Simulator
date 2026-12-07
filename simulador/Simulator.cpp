@@ -4,7 +4,10 @@
 // SS) está na seção "Servidores" abaixo (D39–D47). Etapa B3: o AddTask passa
 // pelo teste de escalonabilidade (admit, Scheduler.h) em applyEditTo (D54).
 // Eventos de capacidade dos servidores no Gantt (esgotada, reposição do SS):
-// runOneTick e updateServers (D65).
+// runOneTick e updateServers (D65). Revisão final do B: intervalo ativo do SS
+// pela regra do capítulo (updateSporadicIntervals, D66), sorteio só com
+// empate de verdade (chooseTasks, D71) e o SS sem seta de chegada a cada
+// período (releaseActivations, D72).
 // =============================================================================
 #include "Simulator.h"
 #include "Parser.h"   // regras de validação do arquivo (AddTask, SetColor)
@@ -33,7 +36,10 @@ void beginInstant(SystemSnapshot& s) {
     checkDeadlines(s);
 }
 
-// 2ª metade: escalonamento -> despacho (e fila de prontos).
+static void updateSporadicIntervals(SystemSnapshot& s, SchedulerFn scheduler);
+
+// 2ª metade: escalonamento -> despacho (e fila de prontos) -> intervalo ativo
+// do Sporadic Server, que depende de quem ficou com as CPUs (D66).
 void scheduleAndDispatch(SystemSnapshot& s) {
     // O algoritmo vem do snapshot porque pode mudar durante a simulação [A3.1].
     SchedulerFn scheduler = findScheduler(s.algorithm);
@@ -44,6 +50,7 @@ void scheduleAndDispatch(SystemSnapshot& s) {
     // servidor, são os servidores escolhidos que as executam, retirando-as
     // da fila de aperiódicas [B2.2] (D40, D41).
     dispatch(s, chooseTasks(s, groups));
+    updateSporadicIntervals(s, scheduler);
 }
 
 SystemSnapshot baseState(const Config& config) {
@@ -154,13 +161,26 @@ bool stalled(const SystemSnapshot& s) {
     return anyBlocked;
 }
 
-/*----------------------------------------------------*/
-/*  Function: runOneTick
-    responsable to manage all the CPUs updating their tick
-        and descrease the time remaining for the tasks
-    Args:
-     SystemSnapshot& s = current snapshot of the system
-                                                       */
+// Fecha o intervalo ativo aberto do Sporadic Server e agenda a reposição do
+// que foi consumido nele, em início do intervalo + período (capítulo §2.8.1:
+// "RTi ... adicionando o valor do período da servidora ao tempo de início do
+// intervalo"; "a quantidade a ser preenchida é igual à capacidade consumida no
+// intervalo ativo") (R9, D45, D66). Sem consumo, não há o que repor.
+static void closeSsInterval(Task& t) {
+    if (t.ssIntervalStart < 0) return;
+    if (t.ssConsumed > 0) {
+        t.ssReplenishments.push_back(Replenishment{t.ssIntervalStart + t.period, t.ssConsumed});
+    }
+    t.ssIntervalStart = -1;
+    t.ssConsumed = 0;
+}
+
+// Consome o intervalo [tick, tick+1) (D3): cada CPU ocupada desconta 1 do
+// tempo restante da ocorrência que executa, e as estatísticas de CPU e de
+// tarefa (tempo executando, esperando, ocupada, desligada) avançam 1. Uma
+// aperiódica atendida por servidor desconta também 1 da capacidade global
+// dele (R7, R13). Os eventos gerados aqui (capacidade esgotada) ficam no
+// instante seguinte, que é quando passam a valer.
 void runOneTick(SystemSnapshot& s) {
     // Capacidade de cada tarefa antes do tick, para registrar abaixo o
     // servidor cuja capacidade acabou neste tick.
@@ -183,9 +203,10 @@ void runOneTick(SystemSnapshot& s) {
                 Task& server = s.tasks[task.servedBy];
                 if (usesBudget(server)) server.serverBudget--;
                 if (server.server == ServerType::SS) {
-                    // Consumo do intervalo ativo (R9). updateServers sempre o
-                    // abre antes de o SS executar; a abertura aqui é só
-                    // defensiva, para nenhum consumo ficar sem reposição.
+                    // Consumo do intervalo ativo (D66). updateSporadicIntervals
+                    // sempre o abre no despacho em que o SS passa a executar;
+                    // a abertura aqui é só defensiva, para nenhum consumo
+                    // ficar sem reposição.
                     if (server.ssIntervalStart < 0) server.ssIntervalStart = s.tick;
                     server.ssConsumed++;
                 }
@@ -205,10 +226,15 @@ void runOneTick(SystemSnapshot& s) {
     // capacidade vale 0. A perda da capacidade do PS sem pedido pendente
     // (updateServers) não é esgotamento: nada foi executado.
     for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
-        const Task& task = s.tasks[static_cast<std::size_t>(i)];
+        Task& task = s.tasks[static_cast<std::size_t>(i)];
         if (usesBudget(task) && budgetBefore[static_cast<std::size_t>(i)] > 0 && task.serverBudget == 0) {
             s.occurrences.push_back(Occurrence{OccurrenceType::BudgetExhausted, i, -1,
                                                "capacidade 0 de " + std::to_string(task.duration)});
+            // SS sem capacidade: o intervalo em que ela foi consumida termina
+            // aqui e a reposição é agendada (D66). Se a capacidade voltar com
+            // o nível ainda ativo, começa um intervalo novo, com início no
+            // instante em que ela voltou (Sprunt et al. [SSL89]).
+            if (task.server == ServerType::SS) closeSsInterval(task);
         }
     }
 }
@@ -264,7 +290,7 @@ void finishActivations(SystemSnapshot& s) {
 //  - DS: capacidade cheia a cada ativação, sem acumular; preserva a
 //    capacidade durante o período (D44);
 //  - SS: repõe em início do intervalo ativo + T_s exatamente o que consumiu
-//    no intervalo (R9, D45).
+//    no intervalo (R9, D45); o intervalo ativo segue o capítulo (D66).
 // PS, DS e SS são tarefas periódicas comuns para o escalonador (R4) e
 // atendem várias aperiódicas ao mesmo tempo, uma por CPU, gastando uma
 // capacidade global (R7, R8).
@@ -310,9 +336,9 @@ static std::vector<int> serverWork(const SystemSnapshot& s, int server, const st
     return work;
 }
 
-// "Pedido pendente" do servidor (PS: perde a capacidade sem ele, D43; SS:
-// abre e fecha o intervalo ativo, R9): aperiódica presa a ele que ainda não
-// terminou, ou livre e pronta na fila de aperiódicas.
+// "Pedido pendente" do servidor (o PS perde a capacidade sem ele, D43):
+// aperiódica presa a ele que ainda não terminou, ou livre e pronta na fila de
+// aperiódicas.
 static bool hasPendingRequest(const SystemSnapshot& s, int server) {
     for (const Task& a : s.tasks) {
         if (a.ignored || !isAperiodicKind(a) || a.state == TaskState::Terminated) continue;
@@ -405,18 +431,12 @@ void updateServers(SystemSnapshot& s) {
             if (activatedNow) t.serverBudget = capacity;
             break;
         case ServerType::SS:
-            // Intervalo ativo e reposição (R9, D45), nesta ordem:
-            // 1. fecha o intervalo se acabaram os pedidos ou a capacidade e
-            //    agenda a reposição: início + T_s, do que foi consumido nele;
-            if (t.ssIntervalStart >= 0 && (!pending || t.serverBudget == 0)) {
-                if (t.ssConsumed > 0) {
-                    t.ssReplenishments.push_back(Replenishment{t.ssIntervalStart + t.period, t.ssConsumed});
-                }
-                t.ssIntervalStart = -1;
-                t.ssConsumed = 0;
-            }
-            // 2. aplica as reposições que vencem agora (nunca acima de C_s),
-            //    com o ícone de reposição no Gantt [RG3] (D65);
+            // Aplica as reposições que vencem agora (nunca acima de C_s), com
+            // o ícone de reposição no Gantt [RG3] (D65). A ativação do SS não
+            // repõe nada (capítulo §2.8.1). O intervalo ativo, que decide
+            // quando e quanto repor, é aberto e fechado depois do despacho
+            // (updateSporadicIntervals) e quando a capacidade acaba
+            // (runOneTick) (D66).
             for (std::size_t r = 0; r < t.ssReplenishments.size();) {
                 if (t.ssReplenishments[r].at <= s.tick) {
                     t.serverBudget = std::min(capacity, t.serverBudget + t.ssReplenishments[r].amount);
@@ -427,11 +447,6 @@ void updateServers(SystemSnapshot& s) {
                 } else {
                     ++r;
                 }
-            }
-            // 3. abre um intervalo se há pedido pendente e capacidade.
-            if (t.ssIntervalStart < 0 && pending && t.serverBudget > 0) {
-                t.ssIntervalStart = s.tick;
-                t.ssConsumed = 0;
             }
             break;
         default:
@@ -484,9 +499,17 @@ void releaseActivations(SystemSnapshot& s) {
             }
             const Tick deadline = t.deadline > 0 ? t.deadline : t.period;
             t.jobs.assign(1, Job{s.tick, s.tick + deadline, t.duration, t.duration, false});
+            // Seta de chegada (D72): na PS e no DS cada ativação repõe a
+            // capacidade, um evento visível; no SS a ativação só marca o
+            // período e o prazo do EDF (a capacidade volta pela reposição,
+            // que tem ícone próprio, D65), então só o ingresso dele aparece.
+            if (t.server != ServerType::SS) {
+                addOccurrence(s, OccurrenceType::Arrival, i, -1, "ativação do servidor: repõe a capacidade");
+            } else if (t.released == 0) {
+                addOccurrence(s, OccurrenceType::Arrival, i, -1, "ingresso do Sporadic Server");
+            }
             t.released++;
             t.nextRelease += t.period;
-            addOccurrence(s, OccurrenceType::Arrival, i, -1, "ativação do servidor");
             if (t.state == TaskState::NotArrived) t.state = TaskState::Dormant;  // updateServers decide se fica pronto
             continue;
         }
@@ -527,6 +550,59 @@ void checkDeadlines(SystemSnapshot& s) {
                 t.deadlineMisses++;
                 addOccurrence(s, OccurrenceType::DeadlineMiss, i, t.cpu);
             }
+        }
+    }
+}
+
+// O nível de prioridade do SS 'ss' está ocupado neste instante? Sim se todas
+// as CPUs executam tarefas de prioridade maior ou igual à dele (D66). A
+// aperiódica conta com a prioridade do servidor que a executa; a do BS, com a
+// prioridade mais baixa (R3). A prioridade vem do próprio escalonador do
+// instante (RM, EDF ou outro do registro [A4.2]): o SS entra numa cópia do
+// estado como se estivesse pronto, só para saber em que grupo ele ficaria.
+static bool levelBusy(const SystemSnapshot& s, int ss, SchedulerFn scheduler) {
+    for (const CPU& cpu : s.cpus) {
+        if (cpu.taskIndex < 0) return false;  // CPU livre: o nível não está ocupado
+    }
+    if (scheduler == nullptr) return false;
+    SystemSnapshot probe = s;
+    probe.tasks[static_cast<std::size_t>(ss)].state = TaskState::Ready;
+    const PriorityGroups groups = scheduler(probe);
+    std::vector<std::size_t> rank(s.tasks.size(), groups.size());  // fora dos grupos = abaixo de todos
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        for (int i : groups[g]) rank[static_cast<std::size_t>(i)] = g;
+    }
+    for (const CPU& cpu : s.cpus) {
+        const Task& running = s.tasks[static_cast<std::size_t>(cpu.taskIndex)];
+        const int owner = running.servedBy >= 0 ? running.servedBy : cpu.taskIndex;
+        if (rank[static_cast<std::size_t>(owner)] > rank[static_cast<std::size_t>(ss)]) return false;
+    }
+    return true;
+}
+
+// Intervalo ativo de cada Sporadic Server, depois do despacho (D66). Capítulo
+// §2.8.1: "uma prioridade pi é dita em um intervalo ativo quando pi <= ps",
+// ps = prioridade em execução no processador. Com 1 CPU, o SS está ativo
+// quando ele próprio executa ou quando executa uma tarefa mais prioritária
+// (Fig. 2.17: em t = 0 a execução de A já abre um intervalo do SS). Com
+// várias CPUs, a generalização é: o SS executa em alguma CPU, ou todas as
+// CPUs estão com tarefas de prioridade >= à dele (levelBusy). O intervalo
+// abre quando o SS fica ativo com capacidade > 0 e fecha quando deixa de
+// estar ativo; a capacidade que acaba também fecha o intervalo (runOneTick).
+// Com pedido pendente e capacidade o SS sempre está ativo (ou executa, ou
+// perdeu as CPUs para tarefas de prioridade >= à dele), então o exemplo do
+// professor (R9) continua igual.
+static void updateSporadicIntervals(SystemSnapshot& s, SchedulerFn scheduler) {
+    for (int i = 0; i < static_cast<int>(s.tasks.size()); ++i) {
+        Task& t = s.tasks[static_cast<std::size_t>(i)];
+        if (t.ignored || t.server != ServerType::SS || t.state == TaskState::NotArrived) continue;
+        const bool alive = t.state != TaskState::Terminated && t.state != TaskState::Suspended;
+        const bool active = alive && (t.state == TaskState::Running || levelBusy(s, i, scheduler));
+        if (active && t.ssIntervalStart < 0 && t.serverBudget > 0) {
+            t.ssIntervalStart = s.tick;
+            t.ssConsumed = 0;
+        } else if (!active && t.ssIntervalStart >= 0) {
+            closeSsInterval(t);
         }
     }
 }
@@ -592,9 +668,13 @@ std::vector<Slot> chooseTasks(const SystemSnapshot& s, const PriorityGroups& gro
                 uint64_t hb = tieHash(s.seed, s.tick, b);
                 return ha != hb ? ha < hb : a < b;
             });
+            // Só há sorteio de verdade com duas ou mais tarefas no grupo (D71):
+            // um servidor sozinho que pede mais CPUs do que sobram não
+            // disputa com ninguém, só fica com as CPUs livres.
+            const bool tie = group.size() > 1;
             for (int i : order) {
                 if (slotsLeft == 0) break;
-                place(i, true);
+                place(i, tie);
             }
             slotsLeft = 0;
         }
@@ -1072,6 +1152,13 @@ EditResult applyEditTo(SystemSnapshot& s, const Edit& e) {
         Task added;
         EditResult check = checkNewTask(s, e.newTask, added);
         if (!check.ok) return check;
+        // Tarefa que o parser carregaria fora da simulação (esporádica sem
+        // instantes ou que viola o intervalo mínimo, D31, D70): no arquivo
+        // ela fica listada como ignorada; criada pelo usuário, é recusada.
+        if (added.ignored) {
+            return refuse("A tarefa '" + added.id + "' não foi adicionada: ela não seria simulada (" +
+                          added.ignoredReason + "). " + check.message);
+        }
         if (added.arrival < now) {
             return refuse("O ingresso da nova tarefa (" + std::to_string(added.arrival) +
                           ") não pode ficar no passado: deve ser >= " + std::to_string(now) + " (instante atual).");
