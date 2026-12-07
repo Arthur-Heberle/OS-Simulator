@@ -258,6 +258,19 @@ Implementado em `tests.cpp` (`testReviewFixes`). Cada caso foi calculado à mão
 
 O `exemplo_b.txt` não muda com as correções: mesma grade, reposições do SS01 em 12 e 22, fim em 111.
 
+## 7g. Ids livres — D73
+
+Implementado em `tests.cpp` (`testFreeIds`). Com o `Parser.cpp` anterior, 19 verificações falham.
+
+| Cód. | Configuração | Esperado |
+|---|---|---|
+| ID-1 caracteres especiais | ids `T@1`, `@`, `tarefa #2!`, `a<b>&c`, `ação`, `X$%` (a última aperiódica) | carrega sem erro, nenhuma ignorada, simula até o fim; `serializeConfig` + `parseConfig` devolvem os mesmos ids |
+| ID-2 caixa com acento | pares `ação`/`AÇÃO`, `Ñandu`/`ñANDU`, `ÿ1`/`Ÿ1`, `ā`/`Ā`, `ĺ`/`Ĺ`, `ž`/`Ž`, `ı`/`I` | erro de id repetido na linha 3, citando a linha 2. `a×`/`a÷` e `é`/`e` continuam ids diferentes |
+| ID-3 arquivo ANSI | `ação` e `AÇÃO` em Windows-1252 | convertido para UTF-8 e o mesmo erro de id repetido |
+| ID-4 Tela 4 | `AddTask` de `AÇÃO` com `ação` no sistema; depois `a<b>&c` | a primeira é recusada ("já é usado"); a segunda entra com o id intacto |
+
+**Conferência na janela** (Qt offscreen, `sim_gui` real): com `T@1`, `a<b>&c` e `z<i>&w` (recusada pelo B3), o painel de estado mostra "Executando: a<b>&c" e "Ignoradas (não simuladas): z<i>&w", e o detalhe mostra o motivo da recusa com o id inteiro.
+
 ## 8. Qualidade de build
 
 - Compila do zero em pasta limpa seguindo só os comentários do `CMakeLists.txt`, com `-Wall -Wextra -Wpedantic` **sem warnings**.
