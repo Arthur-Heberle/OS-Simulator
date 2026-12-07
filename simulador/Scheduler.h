@@ -74,17 +74,27 @@ uint64_t tieHash(uint64_t seed, Tick now, int taskIndex);
 //  - aperiódica: não entra (Q-B11, D51).
 // As esporádicas ficam numa soma separada porque um servidor que entra depois
 // tira a parcela delas: assim cada tarefa nova custa O(1), mesmo num arquivo
-// com 100 000 tarefas.
+// com 100 000 tarefas. O DS também tem uma soma própria: no RM o capítulo
+// (p. 53) diz que o efeito dele "não é captado pelo teste do RM" e usa a
+// eq. [19], U_P <= ln((U_DS + 2)/(2·U_DS + 1)), em que o DS fica no teto e
+// não em U (D68). No EDF ele conta como periódica comum (R4).
 struct Utilization {
     double fixedSum = 0;      // periódicas e PS/DS/SS: sempre contam
     int fixedCount = 0;
     double sporadicSum = 0;   // esporádicas: só contam se não houver servidor
     int sporadicCount = 0;
+    double dsSum = 0;         // parte de fixedSum que vem de Deferrable Servers
+    int dsCount = 0;
     bool serverPresent = false;  // algum servidor (BS incluído) no conjunto
 
     void add(const Task& t);                 // inclui a tarefa no conjunto
     double total() const;                    // U = soma das parcelas que contam
     int count() const;                       // n: quantas tarefas entram em U (D52)
+    // U comparado com o teto: total(), menos os DS no RM com DS (eq. [19]).
+    double load(const std::string& algorithm) const;
+    // Teto do teste para este conjunto (R10, D53, D68): utilizationCeiling,
+    // ou m·ln((U_DS + 2)/(2·U_DS + 1)) no RM com DS.
+    double ceiling(const std::string& algorithm, int cpuCount) const;
 };
 
 // Utilização das tarefas que ainda ocupam o sistema: simuladas (não ignoradas)
@@ -104,7 +114,7 @@ struct Admission {
 };
 
 // Teste de escalonabilidade [B3]: a tarefa 'candidate' entra no conjunto
-// 'accepted' (o que já foi aceito) se a utilização com ela não passar do teto
-// (D49). Função pura: não altera nada.
+// 'accepted' (o que já foi aceito) se, com ela, U não passar do teto, ou se
+// ela não piorar o sistema (D49, D55, D68). Função pura: não altera nada.
 Admission admit(const std::string& algorithm, int cpuCount, const Utilization& accepted,
                 const Task& candidate);

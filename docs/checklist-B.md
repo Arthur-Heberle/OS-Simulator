@@ -42,7 +42,7 @@
 ### RG6 — Comentários
 - [x] Todo o código-fonte está comentado. *(auditoria final: `git diff entrega-A..main -- simulador/` lido; cabeçalhos da interface completados com os requisitos B)*
 - [x] Os comentários explicam o que cada parte/função/componente faz. *(funções novas do B documentadas no .h ou logo acima da definição)*
-- [x] Os comentários explicam as razões/justificativas de todas as decisões de implementação. *(citam R1–R12, D31–D65 e as perguntas em aberto no ponto único de decisão)*
+- [x] Os comentários explicam as razões/justificativas de todas as decisões de implementação. *(citam R1–R17, D31–D72 e as perguntas em aberto no ponto único de decisão)*
 
 ---
 
@@ -67,7 +67,7 @@
 - [x] As ocorrências são lidas de `lista_eventos` no formato `instante01,instante02,...`.
 - [x] Cada instante é relativo à criação da tarefa (ex.: criada em 10, o instante 0 fica pronto em 10 e o 5 fica pronto em 15).
 - [x] Ao ler a linha, o simulador verifica a propriedade de tempo mínimo entre execuções consecutivas.
-- [x] Violação dessa propriedade é reportada ao usuário com o motivo.
+- [x] Violação dessa propriedade é reportada ao usuário com o motivo. *(revisão final, D70: aviso com a linha, os dois instantes, a distância e o mínimo; a esporádica fica fora da simulação e o arquivo carrega, A3.3.7; na Tela 4 a tarefa não é criada)*
 
 ### B2 — Servidores
 - [x] O usuário indica um ou mais servidores como tarefas periódicas. *(P13; B2-6 com dois servidores)*
@@ -96,7 +96,7 @@ Teto pela resposta do professor (R10): EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1)
 - [x] O teste considera tarefas periódicas. *(C/T; B3-1 a B3-3)*
 - [x] O teste considera tarefas aperiódicas. *(avaliadas e aceitas sem somar em U: Q-B11, D51; B3-6, B3-8)*
 - [x] O teste considera tarefas esporádicas. *(sem servidor C/\|periodo\|, com servidor não somam, D50; B3-5)*
-- [x] O teste considera os servidores. *(PS/DS/SS como C_s/T_s; o BS não entra, R3; B3-4)*
+- [x] O teste considera os servidores. *(PS/SS como C_s/T_s; DS como C_s/T_s no EDF e, no RM, no teto pela eq. [19] do capítulo, D68; o BS não entra, R3; B3-4, R-4)*
 - [x] Uma tarefa recusada pelo teste é reportada ao usuário com o motivo. *(aviso da carga com U antes, U com a tarefa e o teto; `ignoredReason`; mensagem do `EditResult`, D57; B3-1, B3-8)*
 
 ### B4 — Visualização

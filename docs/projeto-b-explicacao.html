@@ -1,0 +1,1454 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projeto B: guia de estudo do simulador de tempo real</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --papel: #EEF1F3;
+  --papel-2: #E3E8EC;
+  --tinta: #17203A;
+  --grafite: #535C6E;
+  --grade: #C9D1D8;
+  --periodica: #3D5FC4;
+  --servidor: #0F8A7E;
+  --aperiodica: #D9902A;
+  --alerta: #C8423B;
+  --branco: #FFFFFF;
+
+  --sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --serif: "Literata", Georgia, "Times New Roman", serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+
+  --medida: 68ch;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  margin: 0;
+  background: var(--papel);
+  /* papel milimetrado discreto: a mesma grade de ticks do Gantt */
+  background-image:
+    linear-gradient(to right, rgba(23,32,58,.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(23,32,58,.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--tinta);
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  line-height: 1.68;
+  font-optical-sizing: auto;
+}
+
+a { color: inherit; text-decoration-color: var(--servidor); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 3px solid var(--aperiodica);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+code, .mono { font-family: var(--mono); font-size: .86em; }
+code { background: rgba(23,32,58,.07); padding: .08em .32em; border-radius: 3px; white-space: nowrap; }
+
+/* ---------- estrutura ---------- */
+.pagina {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 0 56px;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+
+.indice {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  padding: 48px 0 32px;
+  font-family: var(--sans);
+  display: flex;
+  flex-direction: column;
+}
+.indice .marca { font-weight: 800; font-size: 1.05rem; letter-spacing: -.01em; line-height: 1.2; margin: 0 0 28px; }
+.indice .marca span { display: block; font-weight: 500; color: var(--grafite); font-size: .85rem; margin-top: 4px; }
+.indice ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--grade); }
+.indice li { margin: 0; }
+.indice a {
+  display: block;
+  padding: 6px 0 6px 12px;
+  margin-left: -16px;
+  border-left: 2px solid transparent;
+  text-decoration: none;
+  color: var(--grafite);
+  font-size: .93rem;
+  line-height: 1.3;
+}
+.indice a b { color: var(--tinta); font-weight: 700; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.indice a:hover { color: var(--tinta); }
+.indice a.ativo { border-left-color: var(--tinta); color: var(--tinta); }
+.indice .rodape { margin-top: auto; font-size: .8rem; color: var(--grafite); line-height: 1.45; }
+
+main { padding: 48px 0 120px; min-width: 0; }
+
+/* ---------- abertura ---------- */
+.abertura h1 {
+  font-family: var(--sans);
+  font-weight: 800;
+  font-size: clamp(2.6rem, 5.6vw, 4.6rem);
+  line-height: .98;
+  letter-spacing: -.035em;
+  margin: 0 0 20px;
+  max-width: 14ch;
+}
+.abertura .lead {
+  font-size: 1.22rem;
+  line-height: 1.55;
+  max-width: 56ch;
+  margin: 0 0 40px;
+  color: var(--tinta);
+}
+
+/* ---------- figura principal: Gantt navegável ---------- */
+.palco {
+  background: var(--branco);
+  border: 1.5px solid var(--tinta);
+  padding: 22px 24px 20px;
+  margin: 0 0 18px;
+}
+.palco-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; font-family: var(--sans); }
+.palco-topo h2 { font-size: 1.05rem; margin: 0; font-weight: 700; letter-spacing: -.005em; }
+.palco-topo p { margin: 0; color: var(--grafite); font-size: .9rem; }
+
+.gantt { width: 100%; height: auto; display: block; margin: 14px 0 6px; overflow: visible; }
+.gantt text { font-family: var(--sans); }
+
+.controle { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; font-family: var(--sans); margin-top: 8px; }
+.controle button {
+  font: 600 .9rem var(--sans);
+  background: var(--tinta);
+  color: var(--branco);
+  border: 0;
+  padding: 7px 14px;
+  border-radius: 3px;
+  cursor: pointer;
+  min-width: 44px;
+}
+.controle button:hover { background: #2B3760; }
+.controle input[type=range] { width: 100%; accent-color: var(--tinta); }
+.controle output { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 4.5ch; text-align: right; }
+
+.leitura {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  gap: 18px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--grade);
+}
+.medidor { font-family: var(--sans); }
+.medidor .rotulo { font-size: .82rem; color: var(--grafite); }
+.medidor .valor { font-size: 2.1rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.medidor .valor small { font-size: .95rem; font-weight: 500; color: var(--grafite); }
+.medidor .barra { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-top: 8px; }
+.medidor .barra i { height: 10px; background: var(--papel-2); border-radius: 1px; }
+.medidor .barra i.cheio { background: var(--servidor); }
+.narra { margin: 0; font-size: 1.02rem; min-height: 4.8em; }
+.narra .cpus { display: block; font-family: var(--sans); font-size: .86rem; color: var(--grafite); margin-top: 6px; }
+
+.nota-fig { font-family: var(--sans); font-size: .86rem; color: var(--grafite); max-width: var(--medida); margin: 0 0 8px; }
+
+/* ---------- seções ---------- */
+section { margin-top: 104px; scroll-margin-top: 24px; }
+.cab { display: grid; grid-template-columns: auto 1fr; gap: 0 22px; align-items: end; margin-bottom: 26px; }
+.cab .id {
+  font-family: var(--sans);
+  font-weight: 800;
+  font-size: clamp(3.2rem, 6vw, 5.2rem);
+  line-height: .8;
+  letter-spacing: -.05em;
+  color: var(--tinta);
+  font-variant-numeric: tabular-nums;
+}
+.cab.sem-id { grid-template-columns: 1fr; padding-top: 28px; border-top: 1.5px solid var(--tinta); }
+.cab h2 { font-family: var(--sans); font-weight: 700; font-size: clamp(1.5rem, 2.4vw, 2rem); line-height: 1.12; letter-spacing: -.02em; margin: 0; }
+.cab h2 span { display: block; font-weight: 500; font-size: .98rem; color: var(--grafite); letter-spacing: 0; margin-top: 6px; line-height: 1.4; }
+
+.texto { max-width: var(--medida); }
+.texto p { margin: 0 0 1.05em; }
+h3 { font-family: var(--sans); font-size: 1.12rem; font-weight: 700; letter-spacing: -.01em; margin: 2.2em 0 .6em; }
+
+/* citação do professor: a fonte de autoridade */
+.prof {
+  margin: 1.6em 0;
+  padding: 2px 0 2px 20px;
+  border-left: 4px solid var(--tinta);
+  font-style: italic;
+  max-width: var(--medida);
+}
+.prof p { margin: 0 0 .4em; }
+.prof footer { font-family: var(--sans); font-style: normal; font-size: .85rem; color: var(--grafite); }
+
+/* conceitos */
+dl.conceitos { margin: 0; max-width: 880px; display: grid; grid-template-columns: 210px 1fr; gap: 0; border-top: 1.5px solid var(--tinta); }
+dl.conceitos dt, dl.conceitos dd { padding: 16px 0; border-bottom: 1px solid var(--grade); margin: 0; }
+dl.conceitos dt { font-family: var(--sans); font-weight: 700; padding-right: 20px; line-height: 1.35; }
+dl.conceitos dt .amostra { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 1px solid var(--tinta); }
+dl.conceitos dd p { margin: 0 0 .5em; }
+dl.conceitos dd p:last-child { margin: 0; }
+
+/* tabelas */
+.tabela-wrap { overflow-x: auto; margin: 1.2em 0 1.6em; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; font-family: var(--sans); font-size: .9rem; line-height: 1.45; }
+th { text-align: left; font-weight: 700; border-bottom: 1.5px solid var(--tinta); padding: 8px 14px 8px 0; vertical-align: bottom; }
+td { border-bottom: 1px solid var(--grade); padding: 9px 14px 9px 0; vertical-align: top; }
+td:first-child { white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tr.recusa td { color: var(--alerta); font-weight: 600; }
+
+/* servidores: comparação */
+.abas { display: flex; gap: 0; border-bottom: 1.5px solid var(--tinta); margin: 18px 0 0; font-family: var(--sans); flex-wrap: wrap; }
+.abas button {
+  font: 600 .95rem var(--sans);
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-bottom: 0;
+  padding: 9px 18px 8px;
+  margin-bottom: -1.5px;
+  color: var(--grafite);
+  cursor: pointer;
+  border-radius: 3px 3px 0 0;
+}
+.abas button[aria-selected=true] { background: var(--branco); color: var(--tinta); border-color: var(--tinta); }
+.abas button:hover { color: var(--tinta); }
+.painel-servidor { background: var(--branco); border: 1.5px solid var(--tinta); border-top: 0; padding: 18px 24px 20px; }
+.painel-servidor .resumo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; font-size: .98rem; }
+.painel-servidor .resumo p { margin: 0 0 .7em; }
+.painel-servidor .resumo h4 { font-family: var(--sans); font-size: .95rem; margin: 0 0 .3em; }
+
+/* B3: barra de utilização */
+.util { margin: 22px 0 8px; max-width: 880px; font-family: var(--sans); }
+.util .trilho { position: relative; height: 54px; background: var(--branco); border: 1.5px solid var(--tinta); display: flex; }
+.util .seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: .82rem; font-weight: 700; color: var(--branco); border-right: 1.5px solid var(--branco); white-space: nowrap; overflow: hidden; }
+.util .seg.fora { background: repeating-linear-gradient(135deg, var(--alerta) 0 6px, #E8A9A4 6px 12px); color: var(--tinta); }
+.util .teto { position: absolute; top: -12px; bottom: -12px; width: 0; border-left: 2.5px dashed var(--tinta); }
+.util .teto span { position: absolute; top: -22px; left: -4px; transform: translateX(-100%); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.util .escala { display: flex; justify-content: space-between; font-size: .78rem; color: var(--grafite); margin-top: 16px; }
+
+.formula {
+  font-family: var(--sans);
+  font-size: 1.3rem;
+  font-weight: 600;
+  margin: 1em 0;
+  padding: 14px 20px;
+  background: var(--branco);
+  border: 1.5px solid var(--tinta);
+  display: inline-block;
+}
+.formula small { display: block; font-weight: 400; font-size: .85rem; color: var(--grafite); margin-top: 4px; }
+
+/* B4: legenda de estilos */
+.estilos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0; border-top: 1.5px solid var(--tinta); max-width: 980px; margin-top: 12px; }
+.estilo { display: grid; grid-template-columns: 74px 1fr; gap: 14px; align-items: center; padding: 14px 16px 14px 0; border-bottom: 1px solid var(--grade); font-family: var(--sans); font-size: .9rem; line-height: 1.35; }
+.estilo b { display: block; font-size: .95rem; }
+.estilo span { color: var(--grafite); }
+.estilo.novo b::after { content: "novo no B"; margin-left: 8px; font-size: .72rem; font-weight: 600; color: var(--servidor); border: 1px solid var(--servidor); padding: 0 5px; border-radius: 2px; vertical-align: 1px; }
+
+/* perguntas da defesa */
+details { border-bottom: 1px solid var(--grade); max-width: var(--medida); }
+details:first-of-type { border-top: 1.5px solid var(--tinta); }
+summary { cursor: pointer; padding: 13px 28px 13px 0; font-family: var(--sans); font-weight: 600; list-style: none; position: relative; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; position: absolute; right: 4px; top: 10px; font-size: 1.3rem; font-weight: 400; transition: transform .2s; }
+details[open] summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { summary::after { transition: none; } }
+details > div { padding: 0 0 16px; }
+details > div p { margin: 0 0 .6em; }
+
+/* lista de arquivos */
+.arquivo-mapa td:first-child code { white-space: nowrap; }
+.etapas { display: inline-flex; gap: 4px; }
+.etapas i { font-style: normal; font-size: .72rem; font-weight: 700; padding: 1px 5px; border-radius: 2px; background: var(--papel-2); color: var(--grafite); }
+.etapas i.on { background: var(--tinta); color: var(--branco); }
+
+.lista-fazer { max-width: var(--medida); padding-left: 1.3em; }
+.lista-fazer li { margin-bottom: .55em; }
+
+footer.fim { margin-top: 100px; padding-top: 18px; border-top: 1.5px solid var(--tinta); font-family: var(--sans); font-size: .85rem; color: var(--grafite); max-width: var(--medida); }
+
+/* ---------- responsivo ---------- */
+@media (max-width: 960px) {
+  .pagina { grid-template-columns: 1fr; padding: 0 20px; }
+  .indice { position: static; height: auto; padding: 28px 0 0; }
+  .indice ol { display: flex; flex-wrap: wrap; border-left: 0; padding: 0; gap: 4px 14px; }
+  .indice a { margin-left: 0; padding: 4px 0; border-left: 0; }
+  .indice .rodape { display: none; }
+  main { padding-top: 28px; }
+  .leitura { grid-template-columns: 1fr; }
+  .painel-servidor .resumo { grid-template-columns: 1fr; gap: 6px; }
+  dl.conceitos { grid-template-columns: 1fr; }
+  dl.conceitos dt { border-bottom: 0; padding-bottom: 0; }
+}
+@media (max-width: 560px) {
+  body { font-size: 1rem; }
+  .palco, .painel-servidor { padding-left: 14px; padding-right: 14px; }
+  .cab { grid-template-columns: 1fr; gap: 8px; }
+}
+
+/* ---------- acréscimos do guia de estudo ---------- */
+.caixa {
+  max-width: var(--medida);
+  margin: 1.4em 0;
+  padding: 14px 18px;
+  background: var(--branco);
+  border: 1.5px solid var(--tinta);
+  border-left: 6px solid var(--servidor);
+  font-size: 1rem;
+}
+.caixa.alerta { border-left-color: var(--alerta); }
+.caixa.dica { border-left-color: var(--aperiodica); }
+.caixa > b:first-child { font-family: var(--sans); display: block; margin-bottom: 4px; }
+.caixa p { margin: 0 0 .5em; }
+.caixa p:last-child { margin: 0; }
+
+pre.codigo {
+  font-family: var(--mono);
+  font-size: .82rem;
+  line-height: 1.5;
+  background: #1D2540;
+  color: #E8ECF4;
+  padding: 14px 18px;
+  overflow-x: auto;
+  max-width: 900px;
+  border-radius: 3px;
+  margin: 1em 0 1.4em;
+}
+pre.codigo .c { color: #8FA3C7; }
+pre.codigo b { color: #FFD38A; font-weight: 500; }
+
+ol.passos { counter-reset: passo; list-style: none; padding: 0; max-width: 900px; margin: 1em 0 1.6em; }
+ol.passos > li { counter-increment: passo; position: relative; padding: 12px 0 12px 52px; border-bottom: 1px solid var(--grade); }
+ol.passos > li::before {
+  content: counter(passo);
+  position: absolute; left: 0; top: 10px;
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--tinta); color: var(--branco);
+  font: 700 .95rem/34px var(--sans); text-align: center;
+}
+ol.passos > li b.fn { font-family: var(--mono); font-size: .9em; font-weight: 500; background: rgba(23,32,58,.07); padding: .05em .3em; border-radius: 3px; }
+ol.passos > li p { margin: .3em 0 0; }
+
+.camadas { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 900px; margin: 1.2em 0 1.6em; font-family: var(--sans); font-size: .9rem; }
+.camada { background: var(--branco); border: 1.5px solid var(--tinta); padding: 12px 16px; }
+.camada h4 { margin: 0 0 6px; font-size: 1rem; }
+.camada.nucleo { border-top: 6px solid var(--periodica); }
+.camada.gui { border-top: 6px solid var(--aperiodica); }
+.camada.largo { grid-column: 1 / -1; border-top: 6px solid var(--servidor); }
+.camada ul { margin: 0; padding-left: 1.1em; }
+.camada li { margin-bottom: 3px; }
+
+.grupo-perguntas { margin-top: 2.4em; }
+.grupo-perguntas > h3 { margin-top: 0; }
+details .diga { display: block; margin-top: .5em; font-family: var(--sans); font-size: .9rem; color: var(--servidor); font-weight: 600; }
+
+.antes-depois { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 900px; font-family: var(--sans); font-size: .9rem; }
+.antes-depois > div { background: var(--branco); border: 1.5px solid var(--tinta); padding: 10px 14px; }
+.antes-depois h4 { margin: 0 0 4px; font-size: .95rem; }
+@media (max-width: 960px) { .camadas, .antes-depois { grid-template-columns: 1fr; } }
+@media print {
+  .indice { display: none; }
+  .pagina { grid-template-columns: 1fr; }
+  section { break-inside: auto; }
+  details { display: block; }
+  details > div { display: block; }
+}
+
+</style>
+</head>
+<body>
+<div class="pagina">
+
+<nav class="indice" aria-label="Seções">
+  <p class="marca">OS-Simulator<span>Guia de estudo do Projeto B</span></p>
+  <ol>
+    <li><a href="#topo">Abertura</a></li>
+    <li><a href="#roteiro">Como estudar</a></li>
+    <li><a href="#teoria">Teoria do zero</a></li>
+    <li><a href="#enunciado">O que o enunciado pede</a></li>
+    <li><a href="#professor">O que o professor definiu</a></li>
+    <li><a href="#b1"><b>B1</b>Aperiódicas e esporádicas</a></li>
+    <li><a href="#b2"><b>B2</b>Servidores</a></li>
+    <li><a href="#b3"><b>B3</b>Escalonabilidade</a></li>
+    <li><a href="#b4"><b>B4</b>Gantt</a></li>
+    <li><a href="#arquitetura">Arquitetura e tecnologias</a></li>
+    <li><a href="#codigo">Guia do código</a></li>
+    <li><a href="#exemplo">O exemplo_b passo a passo</a></li>
+    <li><a href="#revisao">Revisão final (06/12)</a></li>
+    <li><a href="#testes">Como testamos</a></li>
+    <li><a href="#demo">Roteiro da defesa</a></li>
+    <li><a href="#perguntas">Perguntas e respostas</a></li>
+    <li><a href="#arquivos">Mapa de arquivos</a></li>
+    <li><a href="#duvidas">Dúvidas em aberto</a></li>
+  </ol>
+  <p class="rodape">C++17 + Qt 6. Versão de 06/12/2026, depois da revisão final (decisões D1–D72, 7031 verificações).</p>
+</nav>
+
+<main>
+
+<!-- ===================== ABERTURA ===================== -->
+<header class="abertura" id="topo">
+  <h1>Projeto B, do zero até a defesa</h1>
+  <p class="lead">Este guia parte do princípio de que você não sabe nada do Projeto B. Primeiro vem a teoria que o professor cobra (tempo real, RM, EDF, tarefas aperiódicas, servidores, teste de escalonabilidade). Depois, o que o enunciado pede e como o nosso simulador faz cada coisa, com o código aberto: arquivos, estruturas, funções e a ordem exata de um instante. No fim, um roteiro para a demonstração e as perguntas que o professor pode fazer, com as respostas.</p>
+</header>
+
+<figure class="palco" aria-labelledby="palco-titulo" style="margin-left:0;margin-right:0">
+  <div class="palco-topo">
+    <h2 id="palco-titulo">Exemplo do professor: Sporadic Server SS01 (capacidade 5, período 10) em 2 CPUs</h2>
+    <p>A1 e A2 são aperiódicas que chegam em 5 com duração 3</p>
+  </div>
+  <svg class="gantt" id="gantt-heroi" role="img" aria-label="Diagrama de Gantt do exemplo do SS do professor"></svg>
+  <div class="controle">
+    <button type="button" id="tocar" aria-label="Reproduzir">▶</button>
+    <input type="range" id="instante" min="0" max="20" step="1" value="5" aria-label="Instante da simulação">
+    <output id="instante-txt" for="instante">t = 5</output>
+  </div>
+  <div class="leitura">
+    <div class="medidor" aria-live="polite">
+      <div class="rotulo">Capacidade do SS01 no início do instante</div>
+      <div class="valor" id="cap-valor">5 <small>de 5</small></div>
+      <div class="barra" id="cap-barra"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <p class="narra" id="narra" aria-live="polite"></p>
+  </div>
+</figure>
+<p class="nota-fig">Arraste o controle ou use as setas do teclado. Cada coluna é um instante [k, k+1). Este exemplo resume o Projeto B: a capacidade do servidor é <strong>global</strong> e as duas CPUs a gastam ao mesmo tempo (R7); a aperiódica fica presa ao servidor mesmo sem capacidade (R5); e o SS repõe o que gastou em "início do intervalo ativo + período" (5 + 10 = 15). O simulador reproduz exatamente este Gantt (teste B2-5).</p>
+
+<!-- ===================== ROTEIRO ===================== -->
+<section id="roteiro">
+  <div class="cab sem-id"><h2>Como estudar com este guia<span>Uma noite, nesta ordem</span></h2></div>
+  <ol class="passos">
+    <li><b>Teoria (40 min).</b><p>Leia "Teoria do zero" até conseguir explicar sem olhar: o que é C, T e D; por que o RM dá prioridade ao menor período; o que muda no EDF; o que é utilização; e a diferença entre BS, PS, DS e SS. Use as abas da seção B2 para ver cada servidor em ação.</p></li>
+    <li><b>Requisitos e regras (20 min).</b><p>"O que o enunciado pede" e "O que o professor definiu". O professor vai cobrar o enunciado (B1–B4) e as respostas que ele deu no canal da turma (R1–R17).</p></li>
+    <li><b>Como fizemos (30 min).</b><p>Seções B1 a B4, uma por requisito, cada uma dizendo onde está no código.</p></li>
+    <li><b>Código (1 h).</b><p>"Arquitetura" e "Guia do código". O mais importante é o fluxo de um instante (6 passos). Abra <code>Simulator.cpp</code> ao lado e siga as funções citadas.</p></li>
+    <li><b>Exemplo e revisão (30 min).</b><p>Acompanhe o <code>exemplo_b.txt</code> instante a instante no <code>sim_gui</code> e leia as 10 correções da revisão final. Elas são ótimas para mostrar que você entende os detalhes.</p></li>
+    <li><b>Ensaio (30 min).</b><p>Faça o "Roteiro da defesa" (compilar ao vivo, rodar, mostrar) e responda às perguntas em voz alta antes de abrir cada resposta.</p></li>
+  </ol>
+  <div class="caixa dica"><b>Onde está o resto</b><p>Decisões com o porquê: <code>docs/design.md</code> (D1–D72). Respostas do professor transcritas: <code>docs/respostas-professor-b.md</code>. Testes calculados à mão: <code>docs/testes.md</code>. Teoria detalhada dos servidores: <code>docs/projeto-b-teoria.md</code>. Telas e cada elemento visual: <code>simulador/telas_projeto_b.pdf</code>.</p></div>
+</section>
+
+<!-- ===================== TEORIA ===================== -->
+<section id="teoria">
+  <div class="cab sem-id"><h2>Teoria do zero<span>O capítulo 2, "Sistemas de Tempo Real", no que o Projeto B usa</span></h2></div>
+  <div class="texto">
+    <h3>1. Tempo real: o resultado certo, na hora certa</h3>
+    <p>Num sistema de tempo real, o resultado só serve se sair dentro do prazo. O freio ABS que calcula a resposta certa 200 ms atrasado falhou. Por isso o escalonador não busca "ser justo" nem "maximizar vazão": ele busca que <strong>toda tarefa cumpra o seu prazo</strong>.</p>
+
+    <h3>2. Tarefa, ocorrência e os parâmetros C, T e D</h3>
+    <p>Uma <strong>tarefa</strong> é um trabalho que se repete. Cada vez que ela fica pronta para executar é uma <strong>ocorrência</strong> (o livro diz "job" ou "ativação"; no código é <code>Job</code>). Os parâmetros, que são exatamente os campos do arquivo de configuração:</p>
+  </div>
+  <div class="tabela-wrap" style="max-width:880px">
+  <table>
+    <thead><tr><th>Símbolo</th><th>Campo do arquivo</th><th>Significado</th></tr></thead>
+    <tbody>
+      <tr><td>C</td><td><code>duracao</code></td><td>Tempo de CPU que cada ocorrência precisa (pior caso).</td></tr>
+      <tr><td>T</td><td><code>periodo</code></td><td>Intervalo entre duas ativações. No B, o <strong>sinal</strong> diz o tipo: positivo = periódica, 0 = aperiódica, negativo = esporádica.</td></tr>
+      <tr><td>D</td><td><code>prazo</code></td><td>Prazo <strong>relativo</strong>: a ocorrência ativada em r tem que terminar até r + D, o prazo <strong>absoluto</strong>.</td></tr>
+      <tr><td>—</td><td><code>ingresso</code></td><td>Quando a tarefa entra no sistema (primeira ativação).</td></tr>
+      <tr><td>—</td><td><code>lista_eventos</code></td><td>No B: os instantes das ocorrências da esporádica, relativos ao ingresso.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <p>Exemplo: T1 com C = 2, T = 8, D = 8 é ativada em 0, 8, 16…; a ocorrência de 8 precisa de 2 unidades de CPU até 16. Se não conseguir, ocorre uma <strong>perda de prazo</strong> (ela continua executando, mas o simulador registra o X vermelho).</p>
+
+    <h3>3. Escalonamento preemptivo por prioridade</h3>
+    <p>A cada instante, o escalonador escolhe as tarefas de maior prioridade entre as prontas. Se chega uma mais prioritária, ela toma a CPU de quem está executando: isso é uma <strong>preempção</strong>. O que diferencia os algoritmos é <strong>como a prioridade é definida</strong>.</p>
+
+    <h3>4. RM — Rate Monotonic (prioridade fixa)</h3>
+    <p>Quanto <strong>menor o período</strong>, maior a prioridade, e ela nunca muda. É o algoritmo ótimo entre os de prioridade fixa (com D = T): se algum de prioridade fixa consegue, o RM consegue.</p>
+    <p><strong>Teste de Liu &amp; Layland:</strong> com n tarefas periódicas numa CPU, se U ≤ n(2<sup>1/n</sup> − 1), todas cumprem o prazo. É uma condição <em>suficiente</em>, não necessária: passar do limite não prova que haverá perda. O limite vale 1 para n = 1, 0,8284 para n = 2, 0,7798 para n = 3 e tende a ln 2 ≈ 0,693.</p>
+
+    <h3>5. EDF — Earliest Deadline First (prioridade dinâmica)</h3>
+    <p>Executa quem tem o <strong>prazo absoluto mais próximo</strong>. A prioridade muda a cada ativação. Com D = T e uma CPU, o EDF é ótimo, e o teste é exato: <strong>U ≤ 1</strong> se e só se o conjunto é escalonável.</p>
+
+    <h3>6. Utilização</h3>
+    <p>U = Σ C<sub>i</sub>/T<sub>i</sub>, a fração da CPU que as tarefas pedem. T1 (2, 8) e T2 (3, 12) dão U = 0,25 + 0,25 = 0,5: metade da CPU. Com U &gt; 1 numa CPU, é impossível cumprir tudo.</p>
+
+    <h3>7. Várias CPUs</h3>
+    <p>O nosso simulador usa <strong>escalonamento global</strong> (desde o Projeto A): uma fila de prontos única para todas as CPUs; as m tarefas de maior prioridade executam, uma por CPU; uma tarefa pode trocar de CPU (migração). Para o teste de escalonabilidade com m CPUs, o professor mandou <strong>multiplicar o teto do algoritmo por m</strong> (R10): EDF, U ≤ m; RM, U ≤ m·n(2<sup>1/n</sup> − 1).</p>
+  </div>
+  <div class="caixa alerta"><b>Se ele perguntar se esse teste com m CPUs é exato</b><p>Não é. Em escalonamento global, U ≤ m é necessário, mas não suficiente (o "efeito Dhall": uma tarefa pesada pode perder o prazo com U pouco acima de 1, mesmo com muitas CPUs). Usamos a regra que o professor definiu (R10), que é a extensão didática do teste de uma CPU. Diga isso com naturalidade: mostra que você entende o limite da regra.</p></div>
+  <div class="texto">
+    <h3>8. Tarefas que não são periódicas</h3>
+    <p><strong>Aperiódica:</strong> chega uma vez, num instante imprevisível (um botão apertado, um alarme). Pode ter prazo ou não. No arquivo, período 0; prazo 0 quer dizer "sem prazo".</p>
+    <p><strong>Esporádica:</strong> chega várias vezes, sem período fixo, mas com um <strong>intervalo mínimo</strong> entre duas chegadas. Esse mínimo é o que permite tratá-la como uma periódica de período = mínimo no pior caso. No arquivo, período negativo (|período| = mínimo) e os instantes em <code>lista_eventos</code>.</p>
+
+    <h3>9. O problema: como atender aperiódicas sem prejudicar as periódicas?</h3>
+    <p>Se a aperiódica disputar a CPU com prioridade alta, ela pode fazer uma periódica perder o prazo, e o teste de escalonabilidade não a enxerga (não há período). Se tiver prioridade baixa, ela demora muito. A solução do capítulo é o <strong>servidor</strong>: uma tarefa periódica "de mentira", com <strong>capacidade</strong> C<sub>s</sub> e <strong>período</strong> T<sub>s</sub>, que reserva tempo de CPU para as aperiódicas. Para o escalonador, ele é uma periódica comum (entra no teste como C<sub>s</sub>/T<sub>s</sub>). Quando chega a vez dele, em vez de código próprio ele executa as aperiódicas da fila, gastando a capacidade. Sem capacidade, as aperiódicas esperam a <strong>reposição</strong>.</p>
+
+    <h3>10. Os quatro servidores do capítulo</h3>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Servidor</th><th>Capacidade</th><th>Reposição</th><th>Vantagem / problema</th></tr></thead>
+    <tbody>
+      <tr><td><b>BS</b> Background</td><td>Não tem</td><td>Não tem</td><td>Executa aperiódicas só quando <strong>nenhuma periódica está pronta</strong> (prioridade abaixo de todas). Nunca atrapalha, mas o tempo de resposta é o pior. Não entra em U.</td></tr>
+      <tr><td><b>PS</b> Polling</td><td>C<sub>s</sub> a cada ativação</td><td>Cheia, a cada período</td><td>Na ativação, se não houver aperiódica pendente, ele "se suspende" e <strong>perde a capacidade</strong> até a próxima ativação. Simples, mas uma aperiódica que chega logo depois espera o período inteiro.</td></tr>
+      <tr><td><b>DS</b> Deferrable</td><td>Guardada durante o período</td><td>Volta ao máximo a cada período, sem acumular</td><td>Atende a aperiódica a qualquer momento do período. Problema: pode executar no fim de um período e de novo no começo do seguinte (dois C<sub>s</sub> seguidos), o que prejudica as periódicas mais do que uma periódica comum. Por isso, no RM ele <strong>não entra no teste como C/T</strong>: o capítulo dá a eq. [19].</td></tr>
+      <tr><td><b>SS</b> Sporadic</td><td>Guardada</td><td>Só o que gastou, em <strong>início do intervalo ativo + T<sub>s</sub></strong></td><td>Atende a qualquer momento, como o DS, mas repõe de forma que o pior caso seja igual ao de uma periódica (C<sub>s</sub>, T<sub>s</sub>). Por isso entra no teste do RM como uma periódica comum (eq. [20]).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <h3>11. O intervalo ativo do SS (a parte mais sutil)</h3>
+    <p>O capítulo define: o nível de prioridade do SS está <strong>ativo</strong> quando o processador executa algo de prioridade <strong>igual ou maior</strong> que a do SS. O intervalo ativo começa quando isso passa a valer e termina quando deixa de valer (ou a capacidade acaba). A reposição é agendada para <strong>início do intervalo + T<sub>s</sub></strong>, com a quantidade consumida dentro do intervalo.</p>
+    <p>No exemplo do professor (topo da página), as aperiódicas chegam em 5, o SS executa de 5 a 7, a capacidade acaba em 8: intervalo [5, 8), consumo 5, reposição de 5 em 15. Com várias CPUs, generalizamos assim (decisão D66): o SS está ativo se ele executa em alguma CPU, ou se <strong>todas</strong> as CPUs executam tarefas de prioridade maior ou igual à dele.</p>
+
+    <h3>12. Os testes de escalonabilidade com servidores</h3>
+  </div>
+  <div class="formula">DS no RM, eq. [19]: U<sub>P</sub> ≤ ln((U<sub>DS</sub> + 2) / (2·U<sub>DS</sub> + 1))<small>U<sub>P</sub> = utilização das periódicas (sem o DS); U<sub>DS</sub> = C<sub>s</sub>/T<sub>s</sub> do DS. Com m CPUs, multiplicamos por m (R10)</small></div>
+  <div class="texto">
+    <p>PS e SS entram como periódicas (C<sub>s</sub>/T<sub>s</sub>); o BS não entra; no EDF, todos os servidores com capacidade entram como periódicas (R4).</p>
+  </div>
+</section>
+
+<!-- ===================== ENUNCIADO ===================== -->
+<section id="enunciado">
+  <div class="cab sem-id"><h2>O que o enunciado pede<span>Requisitos B1 a B4 (enunciado v0.7, em <code>docs/enunciado.md</code>) e onde cada um está</span></h2></div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Req.</th><th>O que pede</th><th>Como atendemos</th><th>Onde</th></tr></thead>
+    <tbody>
+      <tr><td>B1</td><td>Tarefas aperiódicas e esporádicas, criadas pelo arquivo ou durante a simulação</td><td>O sinal do período define o tipo; esporádica com instantes em <code>lista_eventos</code></td><td><code>Parser.cpp</code> (<code>parseTaskLine</code>, <code>parseSporadicInstants</code>), <code>Simulator.cpp</code> (<code>releaseActivations</code>)</td></tr>
+      <tr><td>B1.1</td><td>Elas não podem interferir nas periódicas (executam pelos servidores)</td><td>Com servidor no sistema, ficam numa fila separada (<code>aperiodicQueue</code>) e só os servidores as executam. Sem servidor, concorrem direto (resposta do professor, R1)</td><td><code>Model.h</code> (<code>usesAperiodicQueue</code>, <code>isCandidate</code>), <code>Simulator.cpp</code> (<code>dispatch</code>)</td></tr>
+      <tr><td>B1.2</td><td>Aperiódica: período 0</td><td><code>TaskKind::Aperiodic</code>, uma ativação só, no ingresso</td><td><code>activationLimit</code> = 1</td></tr>
+      <tr><td>B1.3</td><td>Esporádica: período negativo = intervalo mínimo; instantes relativos à criação; verificar o mínimo</td><td>Instantes em <code>sporadicOffsets</code>; o parser confere a distância entre instantes consecutivos. Violação = aviso, e só essa tarefa fica fora (D70)</td><td><code>parseSporadicInstants</code></td></tr>
+      <tr><td>B2</td><td>Servidores BS, PS, DS e SS, reconhecidos pelo prefixo do ID</td><td><code>serverTypeFromId</code>: <code>BSxx</code>, <code>PSxx</code>, <code>DSxx</code>, <code>SSxx</code>, sem diferenciar maiúsculas</td><td><code>Model.h</code>, <code>Simulator.cpp</code> (<code>updateServers</code>, <code>chooseTasks</code>)</td></tr>
+      <tr><td>B2.1</td><td>Capacidade = campo duração; período e prazo como numa periódica</td><td><code>serverBudget</code>; cada CPU que executa uma aperiódica do servidor gasta 1 por tick</td><td><code>runOneTick</code></td></tr>
+      <tr><td>B2.2</td><td>Uma fila de aperiódicas compartilhada; quem retira é exclusivo</td><td>O servidor despachado primeiro retira; a aperiódica fica presa a ele (<code>servedBy</code>) até terminar</td><td><code>chooseTasks</code> (<code>taken</code>), <code>dispatch</code></td></tr>
+      <tr><td>B3</td><td>Teste de escalonabilidade antes de aceitar qualquer tarefa, com o motivo da recusa</td><td>Na carga, tarefa a tarefa; e na criação durante a simulação. A recusada fica "ignorada", com o motivo, e o arquivo carrega</td><td><code>Scheduler.cpp</code> (<code>Utilization</code>, <code>admit</code>), <code>Parser.cpp</code> (<code>admitTask</code>), <code>Simulator.cpp</code> (<code>checkNewTask</code>)</td></tr>
+      <tr><td>B4</td><td>Gantt diferenciando servidor executando e aperiódica executando; legenda</td><td>Servidor = hachura na cor dele; aperiódica = cor sólida com borda tracejada; legenda sempre visível</td><td><code>ganttCellOf</code> (<code>Model.h</code>), <code>GanttRenderer.cpp</code></td></tr>
+      <tr><td>RG1–RG6</td><td>Regras gerais: interface, standalone, eventos visíveis com legenda, comentários</td><td>Herdadas do A; a revisão do B conferiu cada uma (<code>docs/checklist-B.md</code>)</td><td>todos</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="caixa"><b>Entrega</b><p>Os 19 arquivos soltos da pasta <code>simulador/</code> (sem zip, sem subpasta; o Moodle aceita no máximo 20). Na defesa: compilar ao vivo com CMake e demonstrar.</p></div>
+</section>
+
+<!-- ===================== PROFESSOR ===================== -->
+<section id="professor">
+  <div class="cab sem-id"><h2>O que o professor definiu<span>Respostas no canal da turma (26/11 a 06/12/2026), transcritas em <code>docs/respostas-professor-b.md</code></span></h2></div>
+  <div class="texto">
+    <p>O enunciado deixava lacunas. Cada resposta do professor virou uma regra numerada (R1 a R17), e o código cita essas regras nos comentários. Quando a resposta dele contradiz uma ideia da equipe, a dele vence.</p>
+  </div>
+  <blockquote class="prof">
+    <p>Se não tiver nenhum servidor, as tarefas aperióricas concorrem com as periódicas diretamente.</p>
+    <footer>Prof. Marco Wehrmeister, regra R1</footer>
+  </blockquote>
+  <blockquote class="prof">
+    <p>A capacidade é por servidor. Se eu tiver, p.ex., 02 SS CADA UM tem uma capacidade global que pode ser consumida por tarefas aperioricas em cpus diferente. O mesmo vale para qualquer servidor.</p>
+    <footer>Prof. Marco Wehrmeister, 03/12, regra R13</footer>
+  </blockquote>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Regra</th><th>O que vale no simulador</th></tr></thead>
+    <tbody>
+      <tr><td>R1</td><td>Sem servidor no arquivo, as aperiódicas entram na fila de prontos comum e disputam a CPU pelo RM ou EDF. Nenhum servidor é criado automaticamente.</td></tr>
+      <tr><td>R2</td><td>Se o usuário remover todos os servidores durante a simulação, nenhum é recriado: as aperiódicas passam a concorrer direto.</td></tr>
+      <tr><td>R3</td><td>O BS funciona exatamente como no capítulo: sem capacidade nem período, só usa CPU que nenhuma outra tarefa quis.</td></tr>
+      <tr><td>R4</td><td>Para o escalonador (RM ou EDF), o servidor é uma periódica comum; no EDF, com o prazo da linha.</td></tr>
+      <tr><td>R5</td><td>A aperiódica que um servidor pegou fica presa a ele até terminar, mesmo se ele ficar sem capacidade.</td></tr>
+      <tr><td>R6</td><td>Ordem na fila de aperiódicas: com prazo, o prazo absoluto mais próximo primeiro (EDF); sem prazo, no fim, por ordem de chegada (FIFO).</td></tr>
+      <tr><td>R7, R13</td><td>A capacidade é global e por servidor: ele atende várias aperiódicas em CPUs diferentes ao mesmo tempo, uma por CPU, gastando a mesma capacidade. Vale para PS, DS e SS.</td></tr>
+      <tr><td>R8, R14</td><td>O tempo é inteiro (1 tick = 1 unidade). Num tick só executam tantas aperiódicas quanto a capacidade restante permite (sobrando 1 com duas aperiódicas, só uma executa).</td></tr>
+      <tr><td>R9</td><td>SS: o intervalo começa com pedido e capacidade; reposição em início do intervalo + T. Na revisão final, o motor passou a usar a regra do capítulo (prioridade), que coincide com essa nos exemplos dele (D66).</td></tr>
+      <tr><td>R10</td><td>Com m CPUs, o teto de utilização do algoritmo é multiplicado por m.</td></tr>
+      <tr><td>R11</td><td>"Limite é 100": o contexto não veio; dúvida registrada (Q-B8).</td></tr>
+      <tr><td>R12</td><td>Conferir o DS e o SS contra as figuras de Gantt do capítulo, não só contra o texto.</td></tr>
+      <tr><td>R15</td><td>O Moodle aceita no máximo 20 arquivos (entregamos 19).</td></tr>
+      <tr><td>R16</td><td>"Depende do tipo de servidor. BS é de um jeito, SS é de outro": coerente com o que fizemos (o BS ocupa as CPUs que sobraram; PS/DS/SS, até a capacidade).</td></tr>
+      <tr><td>R17</td><td>Perguntas de outro aluno ainda sem resposta (ordem EDF + FIFO, quem retira primeiro, escolha preemptiva): o nosso comportamento está documentado em Q-B13 a Q-B15.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- ===================== B1 ===================== -->
+<section id="b1">
+  <div class="cab"><div class="id">B1</div><h2>Tarefas aperiódicas e esporádicas<span>O simulador passa a ler, criar e executar os dois tipos novos</span></h2></div>
+  <div class="texto">
+    <p>No Projeto A, período 0 era ignorado e período negativo era erro. Agora o <strong>sinal do período</strong> decide o tipo (<code>TaskKind</code>): positivo = <code>Periodic</code>, zero = <code>Aperiodic</code>, negativo = <code>Sporadic</code>. O valor é guardado com o sinal, para a tabela mostrar o que o arquivo disse e "Salvar configuração" escrever o mesmo texto.</p>
+
+    <h3>Como uma esporádica é lida</h3>
+    <p><code>E1;F032E6;2;1;-6;6;0,6,15</code>: ingresso 2, duração 1, intervalo mínimo 6, prazo 6. As ocorrências ficam prontas em 2+0, 2+6 e 2+15 = 2, 8 e 17. O parser (<code>parseSporadicInstants</code>):</p>
+    <ul class="lista-fazer">
+      <li>separa por vírgula, ignora itens vazios e espaços;</li>
+      <li>instantes fora de ordem: ordena e avisa (o significado não muda);</li>
+      <li>dois consecutivos a menos de |período|: <strong>aviso</strong> com a linha, os dois instantes, a distância e o mínimo; a esporádica fica <strong>fora da simulação</strong> (<code>ignored</code>, com o motivo) e as outras seguem (D70). Distância igual ao mínimo é válida;</li>
+      <li>lista vazia: a tarefa fica ignorada, com aviso (nunca seria ativada).</li>
+    </ul>
+    <p>Por que aviso e não erro? A regra A3.3.7 diz que nenhum arquivo no formato pode falhar ao carregar ("falha grave"). Um erro numa esporádica derrubava o arquivo inteiro; agora só ela fica de fora, com o motivo na Tela 2. Na tela de nova tarefa (Tela 4), a esporádica que violar o mínimo não é criada.</p>
+
+    <h3>Para onde vai a aperiódica: depende de haver servidor</h3>
+  </div>
+  <div class="tabela-wrap" style="max-width:880px">
+  <table>
+    <thead><tr><th>Situação no arquivo</th><th>Onde ela espera</th><th>Quem a executa</th></tr></thead>
+    <tbody>
+      <tr><td>Nenhuma tarefa BS, PS, DS ou SS</td><td>Fila de prontos comum</td><td>O RM ou o EDF, como qualquer tarefa (R1). No RM, a esporádica usa |período| como período (D67) e a aperiódica usa o prazo relativo; sem prazo, ela fica com a menor prioridade (Q-B4). No EDF, a chave é o prazo absoluto (sem prazo = fim da fila).</td></tr>
+      <tr><td>Pelo menos um servidor</td><td>Fila separada, <code>aperiodicQueue</code>, em ordem EDF + FIFO (R6)</td><td>Só os servidores (B2). As periódicas ficam exatamente como seriam sem as aperiódicas (B1.1).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <h3>Onde está no código</h3>
+    <p><code>Model.h</code>: <code>TaskKind</code>, <code>sporadicOffsets</code>, <code>activationLimit</code> (periódica 10, aperiódica 1, esporádica = nº de instantes), <code>firstRelease</code>, <code>usesAperiodicQueue</code>. <code>Parser.cpp</code>: <code>parseTaskLine</code> e <code>parseSporadicInstants</code>. <code>Simulator.cpp</code>: <code>releaseActivations</code> solta cada ocorrência e calcula a próxima (<code>nextReleaseAfter</code>); <code>dispatch</code> monta a <code>aperiodicQueue</code>. <code>Scheduler.cpp</code>: <code>rmKey</code>. Decisões D31 a D38, D67 e D70.</p>
+  </div>
+</section>
+
+<!-- ===================== B2 ===================== -->
+<section id="b2">
+  <div class="cab"><div class="id">B2</div><h2>Os quatro servidores<span>Mesmo problema, quatro políticas de capacidade: compare na mesma escala</span></h2></div>
+  <div class="texto">
+    <p>Todos os servidores fazem a mesma coisa: quando o escalonador escolhe o servidor, ele pega aperiódicas da fila e as executa. A diferença está em <strong>quando a capacidade existe</strong>. Os Gantts abaixo são as figuras 2.14 a 2.17 do capítulo, simuladas pelo motor. Do PS em diante, os tempos estão dobrados (×2), porque o capítulo usa meias unidades e o simulador trabalha com ticks inteiros.</p>
+  </div>
+
+  <div class="abas" role="tablist" aria-label="Tipo de servidor">
+    <button role="tab" aria-selected="true" aria-controls="painel-srv" data-srv="BS">BS, background</button>
+    <button role="tab" aria-selected="false" aria-controls="painel-srv" data-srv="PS">PS, polling</button>
+    <button role="tab" aria-selected="false" aria-controls="painel-srv" data-srv="DS">DS, deferrable</button>
+    <button role="tab" aria-selected="false" aria-controls="painel-srv" data-srv="SS">SS, esporádico</button>
+  </div>
+  <div class="painel-servidor" id="painel-srv" role="tabpanel">
+    <svg class="gantt" id="gantt-srv" role="img" aria-label="Gantt do servidor selecionado"></svg>
+    <div class="resumo" id="srv-resumo"></div>
+  </div>
+
+  <div class="texto">
+    <h3>Como o servidor executa sem ter CPU própria</h3>
+    <p>Como a capacidade é global (R7), um servidor pode estar em duas CPUs ao mesmo tempo, e um campo "CPU do servidor" não daria conta disso. Por isso a CPU executa a <strong>própria aperiódica</strong>, que guarda quem a atende no campo <code>servedBy</code>. O servidor fica no estado "executando" sem CPU (D39). Para o escalonador, o servidor é uma periódica comum (R4). Quem "abre" o servidor em aperiódicas é o despacho (<code>chooseTasks</code>): quando chega a vez dele, ocupa tantas CPUs quantas aperiódicas puder executar, limitado pela capacidade e pelas CPUs livres.</p>
+    <p><strong>Retirada exclusiva (B2.2).</strong> Quando um servidor pega uma aperiódica, ela sai da fila e fica presa a ele até terminar a ocorrência, mesmo que ele fique sem capacidade e outro servidor esteja livre (R5). Com dois servidores no mesmo instante, retira primeiro o que o escalonador colocou antes (D41); o BS retira por último.</p>
+
+    <h3>As regras de cada um no código</h3>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Servidor</th><th>Onde</th><th>O que o código faz</th></tr></thead>
+    <tbody>
+      <tr><td>BS</td><td><code>updateServers</code>, <code>chooseTasks</code></td><td>Fica fora do escalonador (não é candidato). Depois que todos os grupos de prioridade foram colocados, ocupa as CPUs que sobraram, uma aperiódica por CPU. Sem capacidade (<code>usesBudget</code> = falso).</td></tr>
+      <tr><td>PS</td><td><code>updateServers</code></td><td>Na ativação, capacidade = C. Se não há pedido pendente (na ativação ou porque a fila esvaziou), capacidade = 0 até a próxima ativação (D43).</td></tr>
+      <tr><td>DS</td><td><code>updateServers</code></td><td>Na ativação, capacidade = C (sem acumular); no resto do período ela fica guardada (D44).</td></tr>
+      <tr><td>SS</td><td><code>updateServers</code>, <code>updateSporadicIntervals</code>, <code>runOneTick</code></td><td>A ativação não repõe nada. Depois do despacho, <code>updateSporadicIntervals</code> abre ou fecha o intervalo ativo (<code>levelBusy</code>). <code>runOneTick</code> soma o consumo; quando a capacidade chega a 0, fecha o intervalo e agenda <code>(início + T, consumido)</code> em <code>ssReplenishments</code>. <code>updateServers</code> aplica as reposições que vencem (nunca acima de C).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <p>Estados do servidor (D46): <code>Running</code> se alguma aperiódica dele está numa CPU; <code>Ready</code> se tem capacidade e trabalho, mas está sem CPU; <code>Dormant</code> se está ocioso. O servidor nunca "perde prazo" (o prazo dele só ordena o EDF). Ele termina depois de 10 ativações, quando não há mais aperiódica que ele possa atender (Q-B9, <code>serverCanFinish</code>).</p>
+    <p>Decisões D39 a D48, D65, D66 e D72.</p>
+  </div>
+</section>
+
+<!-- ===================== B3 ===================== -->
+<section id="b3">
+  <div class="cab"><div class="id">B3</div><h2>Teste de escalonabilidade<span>Recusar a tarefa que não cabe e explicar o motivo</span></h2></div>
+  <div class="texto">
+    <p>Antes de aceitar uma tarefa, o simulador soma a utilização das que já entraram com a dela e compara com o teto do algoritmo, multiplicado pelo nº de CPUs (R10):</p>
+  </div>
+  <div class="formula">EDF: U ≤ m<small>m = número de CPUs</small></div>
+  <div class="formula" style="margin-left:12px">RM: U ≤ m · n(2<sup>1/n</sup> − 1)<small>n = tarefas que entram em U, contando a nova (Liu &amp; Layland)</small></div>
+  <div class="formula" style="margin-left:12px">RM com DS: U<sub>P</sub> ≤ m · ln((U<sub>DS</sub>+2)/(2U<sub>DS</sub>+1))<small>eq. [19]: o DS sai de U e entra no teto (D68)</small></div>
+
+  <div class="texto">
+    <h3>O exemplo do professor, com 1 CPU</h3>
+    <p>As tarefas são testadas na ordem do arquivo. As quatro primeiras cabem. A quinta levaria U a 1,0184, acima do teto 1.</p>
+  </div>
+  <div class="util" aria-label="Utilização acumulada contra o teto do EDF com 1 CPU">
+    <div class="trilho" id="trilho"></div>
+    <div class="escala"><span>0</span><span>0,25</span><span>0,5</span><span>0,75</span><span>1,0</span></div>
+  </div>
+  <div class="tabela-wrap" style="max-width:880px">
+  <table>
+    <thead><tr><th>Tarefa</th><th class="num">C/T</th><th class="num">U com a tarefa</th><th class="num">Teto</th><th>Resultado</th></tr></thead>
+    <tbody>
+      <tr><td>t01</td><td class="num">12/35 = 0,3429</td><td class="num">0,3429</td><td class="num">1</td><td>aceita</td></tr>
+      <tr><td>t02</td><td class="num">9/45 = 0,2000</td><td class="num">0,5429</td><td class="num">1</td><td>aceita</td></tr>
+      <tr><td>t03</td><td class="num">13/65 = 0,2000</td><td class="num">0,7429</td><td class="num">1</td><td>aceita</td></tr>
+      <tr><td>t04</td><td class="num">10/85 = 0,1176</td><td class="num">0,8605</td><td class="num">1</td><td>aceita</td></tr>
+      <tr class="recusa"><td>t05</td><td class="num">15/95 = 0,1579</td><td class="num">1,0184</td><td class="num">1</td><td>recusada</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <p>A tarefa recusada <strong>não é erro</strong>: o arquivo carrega, ela aparece como "ignorada" com o motivo (U antes, U com a tarefa, o teto com a conta) e as outras são simuladas (A3.3.7). Com 2 CPUs, o teto vira 2 e as cinco entram.</p>
+
+    <h3>Quem entra na soma</h3>
+  </div>
+  <div class="tabela-wrap" style="max-width:880px">
+  <table>
+    <thead><tr><th>Tarefa</th><th>Parcela em U</th><th>Por quê</th></tr></thead>
+    <tbody>
+      <tr><td>Periódica</td><td>C/T</td><td>A fórmula do capítulo. O prazo não muda a parcela.</td></tr>
+      <tr><td>PS, SS</td><td>C<sub>s</sub>/T<sub>s</sub></td><td>O capítulo os trata como periódicas no teste (o SS pela eq. [20]).</td></tr>
+      <tr><td>DS</td><td>C<sub>s</sub>/T<sub>s</sub> no EDF; no RM, vai para o teto</td><td>O capítulo diz que o DS "não é captado pelo teste do RM" (execução adiada) e dá a eq. [19] (D68).</td></tr>
+      <tr><td>BS</td><td>não entra</td><td>Só usa CPU que ninguém quer (R3).</td></tr>
+      <tr><td>Esporádica com servidor</td><td>não entra</td><td>Executa dentro da capacidade do servidor, que já foi somada. Somar de novo contaria o mesmo tempo duas vezes.</td></tr>
+      <tr><td>Esporádica sem servidor</td><td>C/|periodo|</td><td>Concorre direto (R1); o intervalo mínimo faz o papel de período.</td></tr>
+      <tr><td>Aperiódica</td><td>não entra</td><td>Executa uma vez só, sem utilização de longo prazo; o capítulo não traz teste para ela (Q-B11).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <h3>Um exemplo com DS no RM</h3>
+    <p>T1 (3, 10) e DS01 (1, 5), 1 CPU: U<sub>P</sub> = 0,3 e U<sub>DS</sub> = 0,2. Teto = ln(2,2 / 1,4) = 0,4520. Entra T2 (2, 10): U<sub>P</sub> = 0,5 &gt; 0,4520, recusada. Pelo teste comum ela passaria (0,7 ≤ 0,7798): é exatamente o caso que o capítulo avisa.</p>
+    <p><strong>Critério de recusa (D55, D68):</strong> a tarefa é recusada se o sistema fica acima do teto <em>e</em> ela piora a folga (teto − U). Quem não piora (aperiódica, BS, esporádica com servidor) é sempre aceito. No RM com DS, um DS novo pode piorar sem aumentar U (ele baixa o teto), por isso comparamos a folga e não só U.</p>
+    <p><strong>Quando o teste roda:</strong> na carga (<code>parseConfig</code> chama <code>admitTask</code> tarefa a tarefa, na ordem do arquivo) e na criação durante a simulação (<code>checkNewTask</code> em <code>applyEditTo</code>). Outras edições não reavaliam (Q-B12). O painel de estado mostra U e o teto com as mesmas funções. Decisões D49 a D58 e D68.</p>
+  </div>
+</section>
+
+<!-- ===================== B4 ===================== -->
+<section id="b4">
+  <div class="cab"><div class="id">B4</div><h2>O Gantt do Projeto B<span>Ver quando o servidor executa e quando a aperiódica executa</span></h2></div>
+  <div class="texto">
+    <p>O enunciado sugere duas formas de diferenciar: um preenchimento que não seja sólido e uma borda diferente. Usamos uma para cada caso: o servidor ficou com a hachura e a aperiódica com a borda, e nenhum desenho novo pode ser confundido com os do A.</p>
+  </div>
+  <div class="estilos" id="estilos"></div>
+  <div class="texto">
+    <p style="margin-top:1.4em">Uma aperiódica atendida aparece em <strong>duas linhas</strong> ao mesmo tempo: a do servidor, hachurada, e a dela, com borda tracejada e o nome da CPU. O painel de CPUs mostra "A1 (SS01)". O servidor não tem <code>CPUk</code> escrito porque pode estar em várias CPUs ao mesmo tempo.</p>
+    <p><strong>Setas de chegada dos servidores (D72):</strong> o PS e o DS têm uma seta em cada ativação, porque nela a capacidade volta; o SS só tem a do ingresso, porque a capacidade dele volta pela reposição (círculo com "+"). <strong>Sorteio:</strong> o ícone de dado só aparece quando houve empate de verdade, entre duas ou mais tarefas (D71).</p>
+    <p><strong>Onde está:</strong> a regra que decide o estilo de cada célula fica no núcleo, em <code>ganttCellOf</code> (<code>Model.h</code>), sem depender do Qt, e por isso é testada no <code>sim_tests</code>. O desenho está em <code>GanttRenderer.cpp</code> (<code>drawBar</code>, <code>drawHatch</code>, <code>drawIcon</code>, <code>paintLegend</code>). A mesma função <code>paint</code> desenha a tela, o PNG e o SVG. Decisões D59 a D65, D71 e D72.</p>
+  </div>
+</section>
+
+<!-- ===================== ARQUITETURA ===================== -->
+<section id="arquitetura">
+  <div class="cab sem-id"><h2>Arquitetura e tecnologias<span>Como o programa é dividido e por quê</span></h2></div>
+  <div class="texto">
+    <p><strong>Tecnologias:</strong> C++17; Qt 6 (Widgets para a janela, Svg para exportar o Gantt) só na interface; CMake + Ninja para compilar; MinGW 13 (g++) no Windows. O programa roda sem instalar nada: <code>cmake --install</code> copia o <code>.exe</code> com as DLLs do Qt para a pasta <code>dist/</code> (o professor aceitou pasta com <code>.exe</code> + DLLs, Q9).</p>
+  </div>
+  <div class="camadas">
+    <div class="camada nucleo"><h4>Núcleo: biblioteca <code>simcore</code> (C++ puro, sem Qt)</h4>
+      <ul>
+        <li><code>Model.h</code>: os dados (TCB, CPU, snapshot, ocorrências, edições) e regras pequenas e puras</li>
+        <li><code>Parser.h/.cpp</code>: lê o arquivo, valida, aplica padrões e roda o teste B3</li>
+        <li><code>Scheduler.h/.cpp</code>: RM, EDF, desempate, registro de algoritmos, sorteio e teste de escalonabilidade</li>
+        <li><code>Simulator.h/.cpp</code>: o motor (um instante por vez), servidores, edição e histórico</li>
+      </ul></div>
+    <div class="camada gui"><h4>Interface: <code>sim_gui</code> (Qt 6)</h4>
+      <ul>
+        <li><code>MainWindow.h/.cpp</code>: a Tela 1 (controles, painel de estado, tabela de TCBs, registro)</li>
+        <li><code>GanttRenderer.h/.cpp</code>: desenha o Gantt (tela, PNG e SVG)</li>
+        <li><code>Dialogs.h</code>: Telas 2 a 6 (resultado da carga, editar tarefa, nova tarefa, sistema, fim)</li>
+        <li><code>main.cpp</code>: abre a janela ou, com <code>--exportar</code>, gera o Gantt sem janela</li>
+      </ul></div>
+    <div class="camada largo"><h4>Testes: <code>sim_tests</code> (só o núcleo, sem Qt)</h4>
+      <ul><li><code>tests.cpp</code>: cenários calculados à mão, parser, invariantes, sistemas aleatórios (fuzz), edições. 7031 verificações.</li></ul></div>
+  </div>
+  <div class="texto">
+    <h3>As ideias que sustentam o projeto (e que o professor pode perguntar)</h3>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Ideia</th><th>Como é</th><th>Por quê</th></tr></thead>
+    <tbody>
+      <tr><td>Estado num lugar só</td><td>Todo o estado de um instante fica num <code>SystemSnapshot</code>: tarefas (TCBs), CPUs, filas, ocorrências, relógio. Ele é <strong>copiável</strong> e <strong>sem ponteiros</strong> (referências por índice).</td><td>Voltar no tempo vira só "olhar a cópia anterior". Sem ponteiros, a cópia é segura e simples.</td></tr>
+      <tr><td>Histórico + cursor</td><td>O <code>Simulator</code> guarda <code>history</code> (um snapshot por instante) e um <code>cursor</code>. Retroceder só move o cursor; avançar reaproveita o que já foi calculado.</td><td>Requisito de passo a passo com retroceder/avançar (A1.5). Editar no passado descarta o futuro e recalcula (D15).</td></tr>
+      <tr><td>Regras como funções livres</td><td><code>beginInstant</code>, <code>scheduleAndDispatch</code>, <code>runOneTick</code>… recebem o snapshot e o alteram.</td><td>Fáceis de testar uma a uma e de ler na ordem.</td></tr>
+      <tr><td>Determinismo total</td><td>Nada de relógio real, <code>rand()</code> ou ponteiro como chave. O sorteio do desempate é um <strong>hash sem estado</strong> de (semente, instante, tarefa): <code>tieHash</code>.</td><td>A mesma entrada dá sempre o mesmo Gantt; retroceder e avançar dá o mesmo resultado; os testes são reproduzíveis.</td></tr>
+      <tr><td>Política separada do mecanismo</td><td>O escalonador só ordena (devolve grupos de prioridade). Quem coloca nas CPUs, conta tempo e trata servidores é o motor. Os algoritmos ficam num <strong>registro</strong> nome → função.</td><td>Trocar ou acrescentar um algoritmo não mexe no motor (A4.2). O parser aceita qualquer nome registrado.</td></tr>
+      <tr><td>Núcleo sem Qt</td><td>O <code>simcore</code> compila sem Qt; a interface só lê o histórico.</td><td>Os testes rodam sem janela, e uma máquina sem Qt ainda compila o núcleo.</td></tr>
+      <tr><td>Gantt de uma fonte só</td><td>A mesma <code>GanttRenderer::paint</code> desenha na tela, num <code>QImage</code> (PNG) e num <code>QSvgGenerator</code> (SVG).</td><td>A imagem exportada é idêntica à tela e nunca é um print (regra do enunciado).</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- ===================== CÓDIGO ===================== -->
+<section id="codigo">
+  <div class="cab sem-id"><h2>Guia do código<span>Estruturas, o fluxo de um instante e onde cada parte do B entra</span></h2></div>
+
+  <div class="texto">
+    <h3>As estruturas (Model.h)</h3>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Estrutura</th><th>O que guarda</th><th>Campos do B</th></tr></thead>
+    <tbody>
+      <tr><td><code>Task</code> (o TCB)</td><td>Parâmetros do arquivo (<code>id</code>, <code>color</code>, <code>arrival</code>, <code>duration</code>, <code>period</code>, <code>deadline</code>, <code>rawEvents</code>), estado (<code>state</code>, <code>cpu</code>, <code>lastCpu</code>, <code>jobs</code>, <code>nextRelease</code>, <code>released</code>, <code>completed</code>) e estatísticas (execução, espera, preempções, migrações, perdas)</td><td><code>kind</code>, <code>server</code>, <code>sporadicOffsets</code>, <code>serverBudget</code>, <code>servedBy</code>, <code>ssIntervalStart</code>, <code>ssConsumed</code>, <code>ssReplenishments</code>, <code>ignored</code>/<code>ignoredReason</code></td></tr>
+      <tr><td><code>Job</code></td><td>Uma ocorrência: ativação, prazo absoluto, restante, se perdeu o prazo</td><td>prazo absoluto <code>NO_DEADLINE</code> na aperiódica sem prazo</td></tr>
+      <tr><td><code>CPU</code></td><td>Qual tarefa executa (<code>taskIndex</code>, −1 = desligada) e contadores de tempo ocupada/desligada</td><td>—</td></tr>
+      <tr><td><code>SystemSnapshot</code></td><td>Instante, algoritmo, quantum, semente, tarefas, CPUs, fila de prontos e as ocorrências do instante</td><td><code>aperiodicQueue</code></td></tr>
+      <tr><td><code>Occurrence</code></td><td>Evento do instante para o Gantt e o registro (chegada, término, perda de prazo, preempção, migração, sorteio…)</td><td><code>BudgetExhausted</code>, <code>BudgetReplenished</code></td></tr>
+      <tr><td><code>Config</code> / <code>ParseResult</code></td><td>O que o parser leu (sistema + tarefas) e as mensagens (erros, avisos)</td><td>tarefa recusada pelo B3 = <code>ignored</code> + aviso</td></tr>
+      <tr><td><code>Edit</code> / <code>EditResult</code></td><td>Uma edição manual (suspender, retomar, nova tarefa, mudar parâmetro…) e se foi aceita</td><td><code>AddTask</code> passa pelo B3</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <p>Funções pequenas do <code>Model.h</code> que aparecem em todo lugar: <code>isAperiodicKind</code>, <code>isServer</code>, <code>usesBudget</code> (PS/DS/SS), <code>serverTypeFromId</code> (prefixo do ID), <code>hasServer</code>, <code>usesAperiodicQueue</code>, <code>isCandidate</code> (quem o escalonador enxerga) e <code>ganttCellOf</code> (estilo da célula).</p>
+
+    <h3>A linha do tempo</h3>
+    <p>O tick t é o intervalo [t, t+1). <code>history[k]</code> é o estado <strong>depois</strong> de processar o instante k: as CPUs dizem quem executa em [k, k+1), e as ocorrências aconteceram em x = k. O Gantt desenha a coluna k direto de <code>history[k]</code>.</p>
+
+    <h3>Um instante por dentro (<code>makeNext</code>, em Simulator.cpp)</h3>
+    <p>Para ir do instante k ao k+1, o motor copia o snapshot e executa, nesta ordem:</p>
+  </div>
+  <ol class="passos">
+    <li><b class="fn">runOneTick</b> — consome [k, k+1)<p>Cada CPU ocupada tira 1 do restante da ocorrência que executa. <strong>B:</strong> se é uma aperiódica com <code>servedBy</code>, tira 1 da capacidade global do servidor (R7); no SS, soma o consumo do intervalo ativo. Capacidade que chega a 0 gera <code>BudgetExhausted</code> e, no SS, fecha o intervalo e agenda a reposição. O relógio avança para k+1.</p></li>
+    <li><b class="fn">finishActivations</b> — conclusões<p>Ocorrência com restante 0 termina (seta azul). A tarefa vai para <code>Dormant</code> (espera a próxima ativação), <code>Ready</code> (há outra enfileirada) ou <code>Terminated</code> (era a última: 10ª da periódica, única da aperiódica, último instante da esporádica). <strong>B:</strong> a aperiódica é solta do servidor (<code>servedBy = -1</code>). Vem antes das perdas de prazo: quem termina no próprio prazo não perde.</p></li>
+    <li><b class="fn">releaseActivations</b> — chegadas<p>Cria a ocorrência de quem tem ativação neste instante (seta verde). <strong>B:</strong> aperiódica/esporádica com servidor vai para a fila de aperiódicas; servidor PS/DS/SS troca a ocorrência (ela só marca período e prazo); o SS só tem seta no ingresso (D72).</p></li>
+    <li><b class="fn">updateServers</b> — política dos servidores<p>BS: entra no ingresso e termina quando não há mais o que atender. PS: enche na ativação, zera sem pedido. DS: enche na ativação. SS: aplica as reposições que vencem (círculo com "+"). Depois decide se o servidor fica <code>Ready</code> (tem capacidade e trabalho) ou <code>Dormant</code>.</p></li>
+    <li><b class="fn">checkDeadlines</b> — perdas de prazo<p>Ocorrência com prazo absoluto ≤ agora e ainda pendente: X vermelho, uma vez por ocorrência. Servidor não perde prazo.</p></li>
+    <li><b class="fn">scheduleAndDispatch</b> — escalonar e despachar<p>(a) O escalonador do instante (<code>findScheduler(s.algorithm)</code>: RM ou EDF) ordena as candidatas em <strong>grupos de prioridade</strong> (empatadas no mesmo grupo). (b) <code>chooseTasks</code> enche as CPUs grupo a grupo; um servidor escolhido "vira" as suas aperiódicas (até capacidade e CPUs livres); se um grupo empatado não cabe, sorteia pelo hash; o BS pega as CPUs que sobraram. (c) <code>dispatch</code> aplica: preempções, quem continua na mesma CPU, quem entra (preferindo a última CPU usada, para evitar migração), CPUs ligadas/desligadas, a fila de prontos e a de aperiódicas. (d) <code>updateSporadicIntervals</code> abre ou fecha o intervalo ativo de cada SS (D66).</p></li>
+  </ol>
+  <div class="caixa"><b>Por que essa ordem</b><p>Os servidores vêm depois das chegadas para enxergar a aperiódica que chega no mesmo instante da ativação (no capítulo, ela é atendida: Fig. 2.15). O intervalo do SS vem depois do despacho porque depende de quem ficou com as CPUs. A edição manual entra entre <code>checkDeadlines</code> e o escalonador (D28), para o escalonador já ver o estado editado.</p></div>
+
+  <div class="texto">
+    <h3>O escalonador (Scheduler.cpp)</h3>
+    <p><code>scheduleRM</code> e <code>scheduleEDF</code> chamam <code>orderAndGroup</code> com uma <strong>função-chave</strong>: <code>rmKey</code> (período; esporádica |período|; aperiódica prazo relativo) ou <code>edfKey</code> (prazo absoluto). As candidatas são ordenadas por <code>compareTasks</code>: primeiro a chave; em empate, os critérios do A4.3:</p>
+    <ol class="lista-fazer">
+      <li>a que já estava executando (evita troca de contexto);</li>
+      <li>o menor prazo absoluto;</li>
+      <li>o menor ingresso;</li>
+      <li>a menor duração;</li>
+      <li>sorteio (em <code>chooseTasks</code>, pelo <code>tieHash</code>, e só se o grupo empatado tem 2 ou mais tarefas e não cabe nas CPUs, D71).</li>
+    </ol>
+  </div>
+<pre class="codigo"><span class="c">// Scheduler.cpp: o registro de algoritmos (A4.2)</span>
+static std::map&lt;std::string, SchedulerFn&gt;&amp; registry() {
+    static std::map&lt;std::string, SchedulerFn&gt; table = {
+        {<b>"RM"</b>,  scheduleRM},
+        {<b>"EDF"</b>, scheduleEDF},
+    };
+    return table;
+}
+<span class="c">// um algoritmo novo = uma função-chave + uma linha aqui; o parser passa a aceitar o nome</span></pre>
+
+  <div class="texto">
+    <h3>O servidor no despacho (chooseTasks)</h3>
+    <p>Para o escalonador, o servidor é só mais uma candidata. Em <code>chooseTasks</code>, quando o servidor é colocado, <code>serverPicks</code> pega as primeiras aperiódicas de <code>serverWork</code> (as presas a ele + as livres que ninguém retirou neste instante, em ordem EDF + FIFO), limitadas pela capacidade e pelas CPUs livres. Cada uma vira um <code>Slot{aperiódica, servidor}</code> e é marcada em <code>taken</code> (retirada exclusiva). Em <code>dispatch</code>, a aperiódica recebe <code>servedBy</code> e vai para a CPU.</p>
+
+    <h3>A carga do arquivo (Parser.cpp → Simulator::load)</h3>
+  </div>
+  <ol class="passos">
+    <li><b class="fn">parseConfig</b><p>Normaliza o texto (BOM, quebras de linha), separa as linhas e chama as funções abaixo. Nunca lança exceção (<code>safeParse</code>).</p></li>
+    <li><b class="fn">parseSystemLine</b><p>1ª linha: <code>algoritmo;quantum;qtde_cpus</code>. O algoritmo precisa estar no registro (<code>findScheduler</code>); senão é erro com a lista dos disponíveis.</p></li>
+    <li><b class="fn">parseTaskLine</b><p>Cada linha: <code>id;cor;ingresso;duracao;periodo;prazo;lista_eventos</code>. Valida cada campo (com linha, campo, valor e motivo), aplica os padrões (cor automática, prazo = período…), define <code>kind</code> pelo sinal do período, <code>server</code> pelo prefixo do ID, lê os instantes da esporádica.</p></li>
+    <li><b class="fn">admitTask</b><p>Teste B3 da tarefa contra as já aceitas (<code>Utilization</code> acumulada + <code>admit</code>). Recusada: <code>ignored = true</code>, aviso com a conta.</p></li>
+    <li><b class="fn">Simulator::load</b><p>Guarda a <code>Config</code> e cria <code>history[0]</code> com <code>initState</code> (estado base + a primeira metade e a segunda metade do instante 0).</p></li>
+  </ol>
+
+  <div class="texto">
+    <h3>Navegar e editar (Simulator.cpp)</h3>
+    <p><code>stepForward</code> calcula <code>makeNext(history[cursor])</code> só se o instante ainda não existe; <code>stepBack</code> só move o cursor; <code>jumpTo</code> e <code>runToEnd</code> avançam com um limite de memória. <code>applyEdit</code> refaz o instante atual a partir do anterior, reaplica as edições já feitas nele, aplica a nova (<code>applyEditTo</code>; recusada não muda nada), escalona e <strong>descarta o futuro</strong>. Um <code>AddTask</code> passa pelo mesmo parser do arquivo e pelo teste B3 (<code>checkNewTask</code>).</p>
+
+    <h3>A interface (Qt)</h3>
+    <p><code>MainWindow</code> nunca calcula nada: a cada passo chama <code>refreshAll</code>, que lê <code>history[cursor]</code> e redesenha o painel de estado (<code>refreshState</code>: CPUs, filas, as presas a um servidor, utilização e teto), a tabela de TCBs (<code>refreshTable</code>), o detalhe da tarefa (<code>refreshDetail</code>) e o Gantt. <code>GanttRenderer::paint</code> percorre o histórico: para cada tarefa e instante, <code>ganttCellOf</code> diz o estilo e <code>drawBar</code>/<code>drawHatch</code> desenham; para cada ocorrência, <code>drawIcon</code>; por fim, <code>paintLegend</code>. <code>checkEnd</code> exporta PNG e SVG ao fim e abre a Tela 6.</p>
+  </div>
+</section>
+
+<!-- ===================== EXEMPLO ===================== -->
+<section id="exemplo">
+  <div class="cab sem-id"><h2>O exemplo_b passo a passo<span>O arquivo que entregamos para o professor rodar</span></h2></div>
+<pre class="codigo">RM;2;2                       <span class="c">RM, quantum 2 (o RM não usa), 2 CPUs</span>
+T1;E6194B;0;2;8;8            <span class="c">periódica, C=2, T=8                 U = 0,25</span>
+T2;3CB44B;0;3;12;12          <span class="c">periódica, C=3, T=12                U = 0,25</span>
+PS01;4363D8;0;2;10;10        <span class="c">Polling Server, C=2, T=10           U = 0,20</span>
+SS01;F58231;0;2;10;10        <span class="c">Sporadic Server, C=2, T=10          U = 0,20</span>
+A1;911EB4;3;3;0;10           <span class="c">aperiódica, chega em 3, C=3, prazo absoluto 13</span>
+A2;42D4F4;7;2;0;8            <span class="c">aperiódica, chega em 7, C=2, prazo absoluto 15</span>
+E1;F032E6;2;1;-6;6;0,6,15    <span class="c">esporádica, mínimo 6: prontas em 2, 8 e 17</span>
+T3;808000;0;9;10;10          <span class="c">C/T = 0,9: U = 1,80 &gt; 2·5·(2^(1/5) − 1) = 1,4870, recusada</span></pre>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Instante</th><th>CPU1 / CPU2</th><th>O que acontece</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>T1 / T2</td><td>Chegadas. PS01 ativa sem pedido pendente: perde a capacidade. SS01 entra com capacidade 2 (seta só no ingresso).</td></tr>
+      <tr><td>2</td><td>E1 (SS01) / T2</td><td>E1 chega e o SS01 a atende na CPU livre. O intervalo ativo do SS abre em 2.</td></tr>
+      <tr><td>3</td><td>A1 (SS01) / —</td><td>E1 termina; A1 chega e o SS01 a pega. Capacidade 1.</td></tr>
+      <tr><td>4</td><td>— / —</td><td>Capacidade do SS01 esgotada (círculo cortado); o intervalo [2, 4) fecha: reposição de 2 em 12. A1 fica <strong>presa</strong> ao SS01, pronta, com as CPUs livres (painel: "Presas a um servidor").</td></tr>
+      <tr><td>7</td><td>— / —</td><td>A2 chega e vai para a fila de aperiódicas.</td></tr>
+      <tr><td>8</td><td>T1 / —</td><td>2ª ocorrência de E1 (2 + 6) entra na fila.</td></tr>
+      <tr><td>10</td><td>E1 (PS01) / A2 (PS01)</td><td>PS01 ativa com capacidade 2 e atende <strong>duas aperiódicas ao mesmo tempo</strong>, uma em cada CPU (capacidade global, R7).</td></tr>
+      <tr><td>11</td><td>— / —</td><td>PS01 esgotado. E1 terminou; A2 fica presa ao PS01.</td></tr>
+      <tr><td>12</td><td>A1 (SS01) / T2</td><td>Reposição do SS01 (+2); ele volta a atender A1.</td></tr>
+      <tr><td>13</td><td>A1 (SS01) / T2</td><td>A1 perde o prazo (13) e continua.</td></tr>
+      <tr><td>14</td><td>— / T2</td><td>A1 termina; SS01 esgotado de novo: reposição em 22.</td></tr>
+      <tr><td>15</td><td>— / —</td><td>A2 perde o prazo (15), ainda esperando o PS01.</td></tr>
+      <tr><td>20–21</td><td>E1 / A2 (PS01)</td><td>Nova ativação do PS01: A2 e a 3ª ocorrência de E1 terminam.</td></tr>
+      <tr><td>111</td><td>—</td><td>Fim: T2 (período 12) termina a 10ª ocorrência. T1 e T2 nunca perdem prazo.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="caixa"><b>O que dizer sobre este exemplo</b><p>Ele mostra os dois servidores com políticas diferentes atendendo a mesma fila (retirada exclusiva), a capacidade global em duas CPUs, as aperiódicas perdendo prazo por esperar capacidade enquanto as periódicas não perdem nada (B1.1), a recusa do teste B3 (T3) e todos os elementos novos do Gantt.</p></div>
+</section>
+
+<!-- ===================== REVISÃO ===================== -->
+<section id="revisao">
+  <div class="cab sem-id"><h2>Revisão final (06/12/2026)<span>Dez pontos encontrados e corrigidos antes da defesa, todos com teste</span></h2></div>
+  <div class="texto">
+    <p>A revisão comparou o motor com um <strong>simulador independente</strong> escrito do zero em Python, instante a instante, em 6 945 sistemas sorteados (803 575 instantes): 0 divergências depois das correções. Ela também conferiu cada requisito, cada decisão e as telas.</p>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>#</th><th>O que estava errado</th><th>O que fizemos</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>O intervalo ativo do SS usava "pedido pendente e capacidade". Quando uma tarefa mais prioritária ocupava a CPU antes de o pedido chegar, a reposição saía depois do que o capítulo manda.</td><td>Regra do capítulo pela prioridade, estendida a m CPUs (D66). Veja o Gantt abaixo.</td></tr>
+      <tr><td>2</td><td>Uma esporádica que violava o intervalo mínimo derrubava o arquivo inteiro (contra o A3.3.7).</td><td>Aviso; só ela fica fora (D70).</td></tr>
+      <tr><td>3</td><td>Ícone de sorteio quando um servidor estava sozinho no seu grupo de prioridade.</td><td>Sorteio só com empate real, entre 2 ou mais tarefas (D71).</td></tr>
+      <tr><td>4</td><td>No RM, o DS entrava no teste como C/T.</td><td>Eq. [19] no teto (D68).</td></tr>
+      <tr><td>5</td><td>Aperiódica presa a servidor sem capacidade sumia do painel de estado.</td><td>Linha "Presas a um servidor, esperando" e o motivo no detalhe (D69).</td></tr>
+      <tr><td>6</td><td>O BS recebia avisos de prazo/duração que contradiziam "esses campos não limitam nada".</td><td>Esses avisos não saem para o BS.</td></tr>
+      <tr><td>7</td><td>O SS tinha seta de chegada a cada período, sugerindo uma reposição que não existe.</td><td>Seta só no ingresso; PS/DS com a nota "repõe a capacidade" (D72).</td></tr>
+      <tr><td>8</td><td><code>CLAUDE.md</code>/<code>AGENTS.md</code> citavam só D1–D30.</td><td>D1–D72.</td></tr>
+      <tr><td>9</td><td>Comentário em inglês; <code>TaskKind::Server</code> nunca usado.</td><td>Traduzido; removido do <code>Model.h</code>.</td></tr>
+      <tr><td>10</td><td>No RM sem servidor, a esporádica tinha prioridade pelo prazo, e o teste B3 usava |período|.</td><td>Prioridade por |período| (D67).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="palco" style="margin:1.4em 0">
+    <div class="palco-topo"><h2>Correção 1: o caso que diverge (1 CPU, RM)</h2><p>A(C=2, T=5) &gt; SS01(C=2, T=10); C aperiódica chega em 1, duração 1</p></div>
+    <svg class="gantt" id="gantt-r1" role="img" aria-label="Gantt do caso R-1"></svg>
+  </div>
+  <div class="antes-depois">
+    <div><h4>Regra antiga (pedido + capacidade)</h4><p>O intervalo abria em 1 (chegada de C). Reposição em 1 + 10 = <strong>11</strong>.</p></div>
+    <div><h4>Regra do capítulo (prioridade), a atual</h4><p>A executa desde 0 e é mais prioritária que o SS, então o nível do SS já está ativo em 0. O intervalo é [0, 3): reposição em 0 + 10 = <strong>10</strong>, como no capítulo (Fig. 2.17, t = 0).</p></div>
+  </div>
+</section>
+
+<!-- ===================== TESTES ===================== -->
+<section id="testes">
+  <div class="cab sem-id"><h2>Como testamos<span>Por que confiamos no resultado</span></h2></div>
+  <div class="texto">
+    <p><code>build\sim_tests.exe</code> roda <strong>7031 verificações</strong> (todas passando; <code>--rapido</code> roda menos sistemas aleatórios). Os testes usam só o núcleo, sem Qt.</p>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Tipo</th><th>O que é</th><th>Exemplos</th></tr></thead>
+    <tbody>
+      <tr><td>Cenários dourados</td><td>Gantts calculados <strong>à mão</strong>, comparados instante a instante</td><td>G1–G6 (A); B1-1 a B1-6, B2-1 a B2-7 (figuras 2.14–2.17 e o exemplo do professor), B3-1 a B3-8, R-1 a R-7 (revisão)</td></tr>
+      <tr><td>Parser</td><td>Cada erro e aviso com a linha, o campo e o motivo</td><td>esporádica fora de ordem, violação do mínimo, BS, cores, números</td></tr>
+      <tr><td>Invariantes</td><td>Regras que valem em <strong>todo</strong> snapshot</td><td>nenhuma tarefa em duas CPUs; pronta está em exatamente uma fila; capacidade entre 0 e C; com servidor, aperiódica só executa dentro de um servidor</td></tr>
+      <tr><td>Fuzz</td><td>Milhares de sistemas sorteados (sementes fixas)</td><td>tudo termina; invariantes; determinismo; com BS, as periódicas ficam idênticas às do sistema sem aperiódicas (B1.1); conservação da capacidade do SS</td></tr>
+      <tr><td>Edição</td><td>Avançar, voltar e editar em ordem aleatória</td><td>ida e volta dá o mesmo resultado que a execução direta</td></tr>
+      <tr><td>Gantt</td><td>Estilo de cada célula (<code>ganttCellOf</code>), sem Qt</td><td>servidor hachurado, aperiódica com borda, pronta em branco</td></tr>
+      <tr><td>Simulador independente</td><td>Revisão final: outro simulador em Python, comparado com o motor</td><td>6 945 sistemas, 0 divergências</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- ===================== DEMO ===================== -->
+<section id="demo">
+  <div class="cab sem-id"><h2>Roteiro da defesa<span>Compilar ao vivo e mostrar cada requisito</span></h2></div>
+  <ol class="passos">
+    <li><b>Compilar ao vivo</b> (dentro de <code>simulador\</code>, cmd)
+<pre class="codigo">set PATH=C:\Qt\Tools\CMake_64\bin;C:\Qt\Tools\Ninja;C:\Qt\Tools\mingw1310_64\bin;%PATH%
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/mingw_64
+cmake --build build
+build\sim_tests.exe                 <span class="c">7031 checks, 0 falhas</span>
+cmake --install build --prefix dist <span class="c">pasta standalone com as DLLs do Qt</span>
+dist\sim_gui.exe exemplo_b.txt</pre>
+      <p>Os mesmos comandos estão no topo do <code>CMakeLists.txt</code>. Plano B sem janela: <code>dist\sim_gui.exe --exportar exemplo_b.txt saida</code>.</p></li>
+    <li><b>Tela 2 (carga):</b> mostrar os avisos: os dois servidores reconhecidos pelo prefixo, a recusa da T3 com a conta (B3) e o aviso da fila de aperiódicas.</li>
+    <li><b>Passo a passo:</b> avançar até 2 (SS01 atende E1: hachura laranja + borda tracejada; "E1 (SS01)" no painel de CPUs), 4 (capacidade esgotada; A1 presa ao SS01 no painel), 10 (PS01 em duas CPUs), 12 (reposição do SS, círculo com "+"), 13 (A1 perde o prazo).</li>
+    <li><b>Retroceder</b> alguns instantes e avançar de novo: mesmo resultado (determinismo).</li>
+    <li><b>Nova tarefa (Tela 4):</b> criar uma esporádica (período negativo + lista de instantes) e uma periódica grande que o teste recusa, mostrando o motivo.</li>
+    <li><b>Configurações (Tela 5):</b> trocar RM por EDF ou mudar o nº de CPUs durante a simulação.</li>
+    <li><b>Executar até o fim:</b> a Tela 6 mostra o resumo por tarefa e o Gantt exportado em PNG e SVG.</li>
+  </ol>
+</section>
+
+<!-- ===================== PERGUNTAS ===================== -->
+<section id="perguntas">
+  <div class="cab sem-id"><h2>Perguntas e respostas<span>Tente responder em voz alta antes de abrir</span></h2></div>
+
+  <div class="grupo-perguntas">
+    <h3>Teoria</h3>
+    <details><summary>Qual a diferença entre aperiódica e esporádica?</summary><div><p>A aperiódica chega uma vez, sem nenhuma garantia de quando. A esporádica chega várias vezes, mas com um intervalo mínimo entre duas chegadas; esse mínimo permite tratá-la, no pior caso, como uma periódica de período = mínimo.</p></div></details>
+    <details><summary>Por que o RM dá prioridade ao menor período?</summary><div><p>Quem tem período menor tem menos tempo até o próximo prazo (com D = T). Dar prioridade fixa a ela é a atribuição ótima entre as de prioridade fixa (Liu &amp; Layland).</p></div></details>
+    <details><summary>O que é n(2<sup>1/n</sup> − 1)?</summary><div><p>O limite de Liu &amp; Layland para o RM: com U até ele, as n tarefas cumprem o prazo. É suficiente, não necessário (passar dele não prova perda). Vale 1 para n = 1, 0,828 para n = 2, 0,780 para n = 3 e tende a ln 2 ≈ 0,69.</p></div></details>
+    <details><summary>E o teste do EDF?</summary><div><p>U ≤ 1 numa CPU, com D = T: necessário e suficiente. Com m CPUs usamos U ≤ m (R10).</p></div></details>
+    <details><summary>O teste com m CPUs é exato?</summary><div><p>Não. Em escalonamento global, U ≤ m é só necessário (efeito Dhall). Usamos a regra do professor (R10), a extensão didática do teste de 1 CPU.</p><span class="diga">Diga que conhece o limite: mostra domínio, não fraqueza.</span></div></details>
+    <details><summary>Para que serve um servidor de aperiódicas?</summary><div><p>Para atender aperiódicas com tempo de resposta razoável sem prejudicar as periódicas: ele reserva uma fatia (C<sub>s</sub>, T<sub>s</sub>) que entra no teste de escalonabilidade como uma periódica.</p></div></details>
+    <details><summary>Qual a diferença entre PS e DS?</summary><div><p>O PS joga a capacidade fora quando não há pedido; o DS a guarda até o fim do período. No mesmo sistema (Figs. 2.15 e 2.16), a aperiódica D espera 7 no PS e 1 no DS.</p></div></details>
+    <details><summary>Por que o DS precisa de um teste diferente no RM?</summary><div><p>Ele pode executar C<sub>s</sub> no fim de um período e mais C<sub>s</sub> no começo do seguinte (execução adiada): duas capacidades seguidas, o que uma periódica comum nunca faz. O capítulo dá a eq. [19]: U<sub>P</sub> ≤ ln((U<sub>DS</sub>+2)/(2U<sub>DS</sub>+1)). Implementamos assim (D68).</p></div></details>
+    <details><summary>Por que o SS pode entrar no teste do RM como uma periódica?</summary><div><p>Porque repõe só o que gastou, T<sub>s</sub> depois do início do intervalo ativo. Assim, em qualquer janela de tamanho T<sub>s</sub>, ele nunca executa mais que C<sub>s</sub>: o mesmo pior caso de uma periódica (eq. [20]).</p></div></details>
+    <details><summary>O que é o intervalo ativo do SS?</summary><div><p>O período em que o processador executa algo de prioridade igual ou maior que a do SS. Começa quando isso passa a valer (com capacidade) e termina quando deixa de valer ou a capacidade acaba. A reposição é no início do intervalo + T<sub>s</sub>, com o que foi consumido. Com m CPUs: o SS executa ou todas as CPUs estão com prioridade ≥ à dele (D66).</p></div></details>
+    <details><summary>Por que o BS não entra na soma de U?</summary><div><p>Ele só executa quando nenhuma periódica quer a CPU (R3): não tira tempo de ninguém.</p></div></details>
+  </div>
+
+  <div class="grupo-perguntas">
+    <h3>Requisitos e regras</h3>
+    <details><summary>Como o simulador sabe que uma tarefa é esporádica? E um servidor?</summary><div><p>Esporádica: período negativo (|período| = mínimo; instantes em <code>lista_eventos</code>, relativos ao ingresso). Aperiódica: período 0. Servidor: prefixo do ID (<code>BS</code>, <code>PS</code>, <code>DS</code>, <code>SS</code>, sem diferenciar maiúsculas), em <code>serverTypeFromId</code>.</p></div></details>
+    <details><summary>O que acontece se os instantes da esporádica violarem o mínimo?</summary><div><p>Aviso com a linha, os dois instantes, a distância e o mínimo; só essa esporádica fica fora da simulação, e o arquivo carrega (A3.3.7, D70). Na criação manual, ela não é criada.</p></div></details>
+    <details><summary>As aperiódicas atrapalham as periódicas?</summary><div><p>Com servidor, não: ficam numa fila separada e só os servidores as executam, e as periódicas saem idênticas ao sistema sem aperiódicas (o fuzz confere isso). Sem servidor, concorrem direto, como o professor mandou (R1).</p></div></details>
+    <details><summary>Sem servidor, no RM, que prioridade tem uma aperiódica?</summary><div><p>A do prazo relativo no lugar do período; sem prazo, a menor de todas. A esporádica usa |período| (D67). É uma pergunta em aberto (Q-B4), isolada em <code>rmKey</code>.</p></div></details>
+    <details><summary>Em que ordem o servidor escolhe as aperiódicas?</summary><div><p>EDF pelo prazo absoluto; as sem prazo vão no fim, por ordem de chegada (R6). A ordem é refeita a cada instante, então uma aperiódica que chega com prazo menor passa à frente (escolha preemptiva).</p></div></details>
+    <details><summary>Dois servidores livres: quem pega a aperiódica?</summary><div><p>O que o escalonador colocou antes (o mais prioritário). Ela fica presa a ele até terminar, mesmo se ele ficar sem capacidade (retirada exclusiva, R5, D41).</p></div></details>
+    <details><summary>Um servidor pode estar em duas CPUs ao mesmo tempo?</summary><div><p>Sim, PS, DS e SS: a capacidade é global e por servidor (R7, R13); cada CPU executa uma aperiódica dele e cada uma gasta 1 por tick. O BS ocupa as CPUs que sobraram, uma aperiódica por CPU.</p></div></details>
+    <details><summary>Quando sobra 1 de capacidade e há duas aperiódicas?</summary><div><p>Só uma executa naquele tick (R8, R14): a capacidade nunca fica negativa. A outra espera, presa ao servidor.</p></div></details>
+    <details><summary>A tarefa recusada pelo teste é um erro do arquivo?</summary><div><p>Não. O arquivo carrega, ela fica como "ignorada" com a conta no motivo, e as outras simulam (A3.3.7).</p></div></details>
+    <details><summary>Por que o teste recusa a tarefa B das figuras 2.15–2.17?</summary><div><p>Porque U passa do limite de Liu &amp; Layland para n = 3 (0,7798). O limite é só suficiente: com períodos harmônicos, o RM aguenta até U = 1, e por isso a figura funciona. O B3 pede um teste antes de aceitar a tarefa, e o teste do capítulo para o RM é esse; o capítulo não aplica o teste nas figuras. Nos testes automáticos, as figuras são carregadas sem o teste (<code>readConfig</code>) e o Gantt bate com o do livro.</p></div></details>
+  </div>
+
+  <div class="grupo-perguntas">
+    <h3>Código e arquitetura</h3>
+    <details><summary>Onde está a política dos servidores?</summary><div><p>Em <code>Simulator.cpp</code>: <code>updateServers</code> (capacidade de cada tipo), <code>chooseTasks</code> (quantas aperiódicas o servidor executa e a retirada exclusiva), <code>dispatch</code> (<code>servedBy</code>), <code>runOneTick</code> (consumo) e <code>updateSporadicIntervals</code> (intervalo do SS).</p></div></details>
+    <details><summary>Por que o servidor não tem CPU no TCB?</summary><div><p>Porque pode estar em várias CPUs ao mesmo tempo. A CPU executa a aperiódica, que aponta o servidor em <code>servedBy</code> (D39). O Gantt usa isso para escrever "A1 (SS01)".</p></div></details>
+    <details><summary>Como funciona o retroceder?</summary><div><p>Cada instante é um <code>SystemSnapshot</code> completo guardado em <code>history</code>. Retroceder só move o cursor; avançar reaproveita o que já existe. Editar no passado refaz aquele instante e descarta o futuro.</p></div></details>
+    <details><summary>Como o sorteio é determinístico?</summary><div><p>É um hash sem estado de (semente, instante, índice da tarefa): <code>tieHash</code>. A mesma entrada dá sempre o mesmo sorteio, inclusive depois de voltar no tempo.</p></div></details>
+    <details><summary>Por que o núcleo não usa Qt?</summary><div><p>Para os testes rodarem sem interface e o núcleo compilar em qualquer máquina. A interface só lê o histórico e desenha.</p></div></details>
+    <details><summary>Como o Gantt exportado fica igual ao da tela?</summary><div><p>É a mesma função, <code>GanttRenderer::paint</code>, desenhando num <code>QImage</code> (PNG) ou num <code>QSvgGenerator</code> (SVG). Não é captura de tela.</p></div></details>
+    <details><summary>Como vocês testaram o desenho?</summary><div><p>A regra do estilo de cada célula é a função pura <code>ganttCellOf</code>, testada sem Qt. O desenho foi conferido nas imagens de <code>sim_gui --exportar</code>.</p></div></details>
+    <details><summary>Como provar que o simulador está certo?</summary><div><p>Gantts calculados à mão (inclusive as figuras do capítulo e o exemplo do professor), invariantes em todo snapshot, milhares de sistemas sorteados e, na revisão final, um simulador independente em Python: 0 divergências em 6 945 sistemas.</p></div></details>
+  </div>
+
+  <div class="grupo-perguntas">
+    <h3>"E se…" (perguntas para testar se você entende)</h3>
+    <details><summary>E se eu quiser usar outra política, tipo FIFO? Precisa mudar o código? (pergunta que ele fez no A)</summary><div>
+      <p><strong>Resposta honesta:</strong> o nome <code>FIFO</code> na 1ª linha, hoje, dá "algoritmo desconhecido. Algoritmos disponíveis: EDF, RM".</p>
+      <p><strong>Mas o FIFO sai só do arquivo:</strong> use <code>EDF</code> e dê o <strong>mesmo prazo relativo</strong> a todas as tarefas (ex.: 100). O prazo absoluto vira ativação + 100, então a ordem do EDF é a ordem de chegada; quem chega depois nunca preempta quem já está executando. Conferido no motor: <code>EDF;2;1</code> com T1 (C=3, ingresso 0), T2 (C=1, ingresso 1) e T3 (C=2, ingresso 2), todas com prazo 100, executa T1 de 0 a 2, T2 em 3 e T3 em 4–5, sem preempção. Com prazos normais, T2 preempta T1 em 1.</p>
+      <p><strong>E um algoritmo novo de verdade:</strong> por causa do registro (A4.2), é uma função-chave e uma linha no <code>registry()</code> de <code>Scheduler.cpp</code>; o parser, a Tela 5 e o motor passam a aceitar o nome sem mais nenhuma mudança. Os testes já fazem isso com um FIFO (<code>testFifoExtensibility</code>).</p>
+      <span class="diga">Comece pelo truque do EDF (é o que ele parecia querer: só pelo arquivo) e depois mostre o registro.</span></div></details>
+    <details><summary>E se não houver nenhum servidor?</summary><div><p>Aperiódicas e esporádicas entram na fila de prontos e competem pelo RM/EDF (R1). O parser avisa.</p></div></details>
+    <details><summary>E se eu remover o servidor durante a simulação?</summary><div><p>As aperiódicas presas a ele são soltas (<code>releaseHeldAperiodics</code>); se não sobrar servidor, concorrem direto (R2).</p></div></details>
+    <details><summary>E se eu suspender um servidor?</summary><div><p>Ele para; as aperiódicas presas a ele esperam (R5). Se nada mais puder andar, "Executar até o fim" para e diz quem está suspenso.</p></div></details>
+    <details><summary>E se eu criar uma tarefa que não cabe?</summary><div><p>A Tela 4 recusa com a conta (U antes, U com a tarefa, teto) e nada muda.</p></div></details>
+    <details><summary>E se eu mudar o nº de CPUs ou o algoritmo no meio?</summary><div><p>Vale a partir do instante atual. O teste B3 não reavalia as tarefas que já estão (Q-B12); ele vale para as próximas.</p></div></details>
+    <details><summary>Quando o servidor termina?</summary><div><p>Depois de 10 ativações (A4.4), quando não há mais aperiódica que ele possa atender (Q-B9, <code>serverCanFinish</code>). O BS, quando não há mais nada a atender.</p></div></details>
+    <details><summary>Mutex, inversão de prioridade e impasse?</summary><div><p>Não implementados (Q-B1): nenhum requisito do B os detalha nem define formato no arquivo. O TCB tem os campos reservados (<code>basePriority</code>, <code>effPriority</code>, <code>blockReason</code>).</p></div></details>
+  </div>
+</section>
+
+<!-- ===================== ARQUIVOS ===================== -->
+<section id="arquivos">
+  <div class="cab sem-id"><h2>Mapa de arquivos<span>O que mudou de <code>entrega-A</code> para a versão atual, por etapa</span></h2></div>
+  <div class="tabela-wrap">
+  <table class="arquivo-mapa">
+    <thead><tr><th>Arquivo</th><th>Etapas</th><th>O que mudou</th><th class="num">Linhas +/−</th></tr></thead>
+    <tbody id="mapa"></tbody>
+  </table>
+  </div>
+  <div class="texto">
+    <p><strong>Os 19 arquivos da entrega:</strong> <code>CMakeLists.txt</code>, <code>main.cpp</code>, <code>Model.h</code>, <code>Parser.h</code>, <code>Parser.cpp</code>, <code>Scheduler.h</code>, <code>Scheduler.cpp</code>, <code>Simulator.h</code>, <code>Simulator.cpp</code>, <code>GanttRenderer.h</code>, <code>GanttRenderer.cpp</code>, <code>MainWindow.h</code>, <code>MainWindow.cpp</code>, <code>Dialogs.h</code>, <code>tests.cpp</code>, <code>exemplo_rm.txt</code>, <code>exemplo_edf.txt</code>, <code>exemplo_b.txt</code> e <code>telas_projeto_b.pdf</code>.</p>
+  </div>
+</section>
+
+<!-- ===================== DÚVIDAS ===================== -->
+<section id="duvidas">
+  <div class="cab sem-id"><h2>Dúvidas em aberto<span>O que pode aparecer e como respondemos enquanto o professor não decide</span></h2></div>
+  <div class="texto">
+    <ol class="lista-fazer">
+      <li><strong>Q-B1</strong>: mutex e E/S na <code>lista_eventos</code>: não implementados (o formato não define).</li>
+      <li><strong>Q-B3</strong>: o B1.1 diz "periódicas ou esporádicas"; lemos "aperiódicas ou esporádicas".</li>
+      <li><strong>Q-B4</strong>: prioridade RM da aperiódica sem servidor: prazo relativo (esporádica: |período|).</li>
+      <li><strong>Q-B8</strong>: "Limite é 100": contexto não veio; nada mudou no código.</li>
+      <li><strong>Q-B9</strong>: quando o servidor termina: depois de 10 ativações e sem aperiódica pendente.</li>
+      <li><strong>Q-B10</strong>: BS com várias CPUs: uma aperiódica por CPU que sobrou.</li>
+      <li><strong>Q-B11</strong>: aperiódica no teste B3: aceita, sem somar em U.</li>
+      <li><strong>Q-B12</strong>: o teste só roda quando uma tarefa entra.</li>
+      <li><strong>Q-B13 a Q-B15</strong>: ordem EDF + FIFO, quem retira primeiro, escolha preemptiva (perguntas de outro aluno, sem resposta).</li>
+      <li><strong>Aperiódica presa com CPU livre</strong>: no exemplo dele, A2 espera de 8 a 14 com as CPUs desligadas. É a leitura do B1.1 (só executa pelo servidor); agora o painel mostra o motivo.</li>
+      <li><strong>Capacidade fracionária (Q-B7, resolvida)</strong>: no tempo contínuo dele as aperiódicas param em 7,5; em ticks inteiros, A1 termina em 8 e A2 em 16.</li>
+    </ol>
+    <p>Todas estão em <code>docs/enunciado.md</code> §5, cada uma com o padrão adotado e o ponto único no código (comentário <code>PERGUNTA EM ABERTO Q-xx</code>).</p>
+  </div>
+  <footer class="fim">Documentos de referência: <code>docs/design.md</code> (decisões D1–D72), <code>docs/respostas-professor-b.md</code> (R1–R17), <code>docs/projeto-b-teoria.md</code>, <code>docs/projeto-b-explicacao.md</code> (relatório de cada etapa), <code>docs/testes.md</code> §7b–§7f, <code>docs/checklist-B.md</code> e <code>simulador/telas_projeto_b.pdf</code>.</footer>
+</section>
+
+</main>
+</div>
+
+<script>
+/* ================================================================
+   Gantt em SVG com as convenções do simulador:
+   periódica = cor sólida; servidor = hachura "\" na cor dele;
+   aperiódica = cor sólida + borda grossa tracejada; pronta = branco.
+   ================================================================ */
+const NS = "http://www.w3.org/2000/svg";
+const COR = {
+  tinta: "#17203A", grafite: "#535C6E", grade: "#C9D1D8",
+  periodica: "#3D5FC4", periodica2: "#7C93D9",
+  servidor: "#0F8A7E", aperiodica: "#D9902A", aperiodica2: "#B5651D",
+  alerta: "#C8423B", chegada: "#2E8B57"
+};
+
+function el(name, attrs, parent) {
+  const n = document.createElementNS(NS, name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+// intervalos "a-b" ou números viram lista de ticks
+function ticks(spec) {
+  const out = [];
+  for (const part of spec) {
+    if (typeof part === "number") out.push(part);
+    else { const [a, b] = part.split("-").map(Number); for (let t = a; t <= b; t++) out.push(t); }
+  }
+  return out;
+}
+
+let uid = 0;
+function hatch(defs, color) {
+  const id = "h" + (uid++);
+  const p = el("pattern", { id, width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(-45)" }, defs);
+  el("rect", { width: 6, height: 6, fill: "#fff" }, p);
+  el("rect", { width: 2.2, height: 6, fill: color }, p);
+  return "url(#" + id + ")";
+}
+
+/* Desenha uma célula com o estilo do tipo (é o equivalente visual de ganttCellOf) */
+function cell(g, defs, kind, color, x, y, w, h, label) {
+  if (kind === "ready") {
+    el("rect", { x, y, width: w, height: h, fill: "#fff", stroke: COR.tinta, "stroke-width": 1 }, g);
+  } else if (kind === "server") {
+    el("rect", { x, y, width: w, height: h, fill: hatch(defs, color), stroke: COR.tinta, "stroke-width": 1 }, g);
+  } else if (kind === "aperiodic") {
+    el("rect", { x, y, width: w, height: h, fill: color }, g);
+    el("rect", { x: x + 1.5, y: y + 1.5, width: w - 3, height: h - 3, fill: "none", stroke: "#fff", "stroke-width": 3 }, g);
+    el("rect", { x: x + 1.5, y: y + 1.5, width: w - 3, height: h - 3, fill: "none", stroke: COR.tinta, "stroke-width": 3, "stroke-dasharray": "4 3" }, g);
+  } else if (kind === "suspended") {
+    el("rect", { x, y, width: w, height: h, fill: "#fff", stroke: COR.tinta, "stroke-width": 1 }, g);
+    for (let i = x + 3; i < x + w - 1; i += 4) for (let j = y + 3; j < y + h - 1; j += 4) el("circle", { cx: i, cy: j, r: .9, fill: COR.tinta }, g);
+  } else {
+    el("rect", { x, y, width: w, height: h, fill: color, stroke: COR.tinta, "stroke-width": 1 }, g);
+  }
+  if (label && w > 26) {
+    const t = el("text", { x: x + w / 2, y: y + h / 2 + 3.5, "text-anchor": "middle", "font-size": 9.5, "font-weight": 700, fill: kind === "ready" ? COR.tinta : "#fff" }, g);
+    t.textContent = label;
+  }
+}
+
+function icon(g, type, x, yTop, h) {
+  if (type === "arrive") {
+    el("line", { x1: x, y1: yTop + h + 2, x2: x, y2: yTop - 6, stroke: COR.chegada, "stroke-width": 1.8 }, g);
+    el("path", { d: `M${x - 4},${yTop - 2} L${x},${yTop - 9} L${x + 4},${yTop - 2} Z`, fill: COR.chegada }, g);
+  } else if (type === "end") {
+    el("line", { x1: x, y1: yTop - 6, x2: x, y2: yTop + h - 2, stroke: COR.periodica, "stroke-width": 1.8 }, g);
+    el("path", { d: `M${x - 4},${yTop + h - 6} L${x},${yTop + h + 1} L${x + 4},${yTop + h - 6} Z`, fill: COR.periodica }, g);
+  } else if (type === "exhaust") {
+    const cy = yTop - 6;
+    el("circle", { cx: x, cy, r: 5.5, fill: "#fff", stroke: COR.alerta, "stroke-width": 1.8 }, g);
+    el("line", { x1: x - 4, y1: cy + 4, x2: x + 4, y2: cy - 4, stroke: COR.alerta, "stroke-width": 1.8 }, g);
+  } else if (type === "replenish") {
+    const cy = yTop - 6;
+    el("circle", { cx: x, cy, r: 6, fill: COR.servidor }, g);
+    el("path", { d: `M${x - 3.2},${cy} H${x + 3.2} M${x},${cy - 3.2} V${cy + 3.2}`, stroke: "#fff", "stroke-width": 1.8 }, g);
+  }
+}
+
+/* spec: {from, to, rows:[{id, kind, color, run:[...], ready:[...], cpu:{t:"CPU1"}}], events:[{row, t, type, note}], caps:[...]} */
+function drawGantt(svg, spec) {
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const labelW = 58, cw = spec.cw || 26, rowH = 30, gap = 14, top = 18;
+  const n = spec.to - spec.from + 1;
+  const capH = spec.caps ? 44 : 0;
+  const W = labelW + n * cw + 10;
+  const H = top + spec.rows.length * (rowH + gap) + 20 + capH;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const defs = el("defs", {}, svg);
+  const g = el("g", {}, svg);
+
+  // grade de ticks
+  for (let i = 0; i <= n; i++) {
+    const x = labelW + i * cw;
+    const t = spec.from + i;
+    el("line", { x1: x, y1: top - 10, x2: x, y2: H - 18 - capH, stroke: COR.grade, "stroke-width": t % 5 === 0 ? 1 : .5 }, g);
+    if (t % (spec.every || 5) === 0 || i === 0) {
+      const tx = el("text", { x, y: H - 4 - capH, "text-anchor": "middle", "font-size": 10, fill: COR.grafite }, g);
+      tx.textContent = t;
+    }
+  }
+
+  const rowY = {};
+  spec.rows.forEach((r, i) => {
+    const y = top + i * (rowH + gap);
+    rowY[r.id] = y;
+    const lab = el("text", { x: labelW - 10, y: y + rowH / 2 + 4, "text-anchor": "end", "font-size": 12, "font-weight": 700, fill: COR.tinta }, g);
+    lab.textContent = r.id;
+    for (const t of ticks(r.ready || [])) if (t >= spec.from && t <= spec.to) cell(g, defs, "ready", r.color, labelW + (t - spec.from) * cw, y, cw, rowH);
+    for (const t of ticks(r.run || [])) if (t >= spec.from && t <= spec.to)
+      cell(g, defs, r.kind, r.color, labelW + (t - spec.from) * cw, y, cw, rowH, r.cpu && r.cpu[t]);
+  });
+
+  for (const e of spec.events || []) {
+    if (e.t < spec.from || e.t > spec.to + 1) continue;
+    icon(g, e.type, labelW + (e.t - spec.from) * cw, rowY[e.row], rowH);
+  }
+
+  // degraus de capacidade
+  if (spec.caps) {
+    const base = H - 6, maxC = spec.capMax, ch = 30;
+    const capLab = el("text", { x: labelW - 10, y: base - 10, "text-anchor": "end", "font-size": 10, fill: COR.grafite }, g);
+    capLab.textContent = "capac.";
+    let d = "";
+    for (let i = 0; i < n; i++) {
+      const v = spec.caps[spec.from + i] ?? 0;
+      const y = base - (v / maxC) * ch;
+      const x0 = labelW + i * cw, x1 = x0 + cw;
+      d += (i === 0 ? `M${x0},${y}` : `L${x0},${y}`) + ` L${x1},${y}`;
+    }
+    el("path", { d: d + ` L${labelW + n * cw},${base} L${labelW},${base} Z`, fill: "rgba(15,138,126,.14)" }, g);
+    el("path", { d, fill: "none", stroke: COR.servidor, "stroke-width": 2 }, g);
+    el("line", { x1: labelW, y1: base, x2: labelW + n * cw, y2: base, stroke: COR.grade }, g);
+  }
+
+  const play = el("g", { class: "playhead", style: "display:none" }, svg);
+  el("rect", { x: 0, y: top - 12, width: cw, height: H - top - 6, fill: "rgba(217,144,42,.16)", stroke: COR.aperiodica2, "stroke-width": 1.5 }, play);
+  return { play, at: t => { play.style.display = ""; play.setAttribute("transform", `translate(${labelW + (t - spec.from) * cw},0)`); } };
+}
+
+/* ---------- 1. Exemplo do SS do professor ---------- */
+const capHeroi = [];
+for (let t = 0; t <= 21; t++) capHeroi[t] = t <= 5 ? 5 : t === 6 ? 3 : t === 7 ? 1 : t <= 14 ? 0 : t === 15 ? 5 : 4;
+const heroi = drawGantt(document.getElementById("gantt-heroi"), {
+  from: 0, to: 20, cw: 34, capMax: 5, caps: capHeroi,
+  rows: [
+    { id: "SS01", kind: "server", color: COR.servidor, run: ["5-7", 15] },
+    { id: "A1", kind: "aperiodic", color: COR.aperiodica, run: ["5-7"], cpu: { 5: "CPU1", 6: "CPU1", 7: "CPU1" } },
+    { id: "A2", kind: "aperiodic", color: COR.aperiodica2, run: ["5-6", 15], ready: ["7-14"], cpu: { 5: "CPU2", 6: "CPU2", 15: "CPU2" } }
+  ],
+  events: [
+    { row: "A1", t: 5, type: "arrive" }, { row: "A2", t: 5, type: "arrive" },
+    { row: "SS01", t: 8, type: "exhaust" }, { row: "SS01", t: 15, type: "replenish" },
+    { row: "A1", t: 8, type: "end" }, { row: "A2", t: 16, type: "end" }
+  ]
+});
+
+const narrativa = t => {
+  if (t < 5) return ["Nenhuma aperiódica chegou ainda. O SS01 guarda a capacidade inteira e não executa nada.", "CPU1 e CPU2 desligadas"];
+  if (t === 5) return ["A1 e A2 chegam juntas. O SS01 abre o intervalo ativo e atende as duas, uma em cada CPU. Como a capacidade é global, ela cai 2 por tick.", "CPU1: A1 (SS01), CPU2: A2 (SS01)"];
+  if (t === 6) return ["As duas continuam em paralelo. A capacidade cai de 3 para 1.", "CPU1: A1 (SS01), CPU2: A2 (SS01)"];
+  if (t === 7) return ["Sobra só 1 de capacidade, então só uma aperiódica pode executar: A1, que chegou primeiro. A2 fica pronta, mas continua presa ao SS01 (R5).", "CPU1: A1 (SS01), CPU2 desligada"];
+  if (t === 8) return ["A1 termina. A capacidade chegou a zero: o intervalo ativo, aberto em 5, fecha. A reposição dos 5 gastos fica marcada para 5 + 10 = 15.", "CPU1 e CPU2 desligadas; A2 espera o servidor"];
+  if (t < 15) return ["O SS01 está sem capacidade. A2 continua esperando por ele, mesmo com as duas CPUs livres, porque nenhum outro caminho pode executá-la.", "CPU1 e CPU2 desligadas; A2 espera o servidor"];
+  if (t === 15) return ["Reposição: o SS01 volta a ter 5 e executa A2 na mesma hora.", "CPU1 desligada, CPU2: A2 (SS01)"];
+  if (t === 16) return ["A2 termina. Este segundo intervalo gastou 1, que será reposto em 15 + 10 = 25.", "CPU1 e CPU2 desligadas"];
+  return ["Não há mais nada pendente. O servidor espera a próxima aperiódica.", "CPU1 e CPU2 desligadas"];
+};
+
+const slider = document.getElementById("instante");
+const saida = document.getElementById("instante-txt");
+const narra = document.getElementById("narra");
+const capValor = document.getElementById("cap-valor");
+const capBarra = document.querySelectorAll("#cap-barra i");
+function mostrar(t) {
+  heroi.at(t);
+  saida.textContent = "t = " + t;
+  const [txt, cpus] = narrativa(t);
+  narra.innerHTML = txt + '<span class="cpus">' + cpus + "</span>";
+  capValor.innerHTML = capHeroi[t] + " <small>de 5</small>";
+  capBarra.forEach((b, i) => b.classList.toggle("cheio", i < capHeroi[t]));
+}
+slider.addEventListener("input", () => mostrar(+slider.value));
+mostrar(+slider.value);
+
+const tocar = document.getElementById("tocar");
+let timer = null;
+const reduzir = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+tocar.addEventListener("click", () => {
+  if (timer) { clearInterval(timer); timer = null; tocar.textContent = "▶"; tocar.setAttribute("aria-label", "Reproduzir"); return; }
+  if (+slider.value >= 20) slider.value = 0;
+  tocar.textContent = "❚❚"; tocar.setAttribute("aria-label", "Pausar");
+  timer = setInterval(() => {
+    const v = +slider.value + 1;
+    if (v > 20) { clearInterval(timer); timer = null; tocar.textContent = "▶"; tocar.setAttribute("aria-label", "Reproduzir"); return; }
+    slider.value = v; mostrar(v);
+  }, reduzir ? 1400 : 700);
+});
+
+/* ---------- 2. Comparação dos servidores (Figs. 2.14 a 2.17) ---------- */
+function caps(pairs, to) { // pares [início, valor] em degraus
+  const out = []; let v = 0, k = 0;
+  for (let t = 0; t <= to + 1; t++) { while (k < pairs.length && pairs[k][0] <= t) v = pairs[k++][1]; out[t] = v; }
+  return out;
+}
+const SERV = {
+  BS: {
+    spec: { from: 0, to: 19, cw: 30,
+      rows: [
+        { id: "A", kind: "periodic", color: COR.periodica, run: ["0-3", "10-13"] },
+        { id: "B", kind: "periodic", color: COR.periodica2, run: ["4-9", "14-15"] },
+        { id: "BS", kind: "server", color: COR.servidor, run: [16, 17] },
+        { id: "C", kind: "aperiodic", color: COR.aperiodica, run: [16], ready: ["5-15"] },
+        { id: "D", kind: "aperiodic", color: COR.aperiodica2, run: [17], ready: ["12-16"] }
+      ],
+      events: [{ row: "C", t: 5, type: "arrive" }, { row: "D", t: 12, type: "arrive" }, { row: "C", t: 17, type: "end" }, { row: "D", t: 18, type: "end" }] },
+    html: `<div><h4>Fig. 2.14, tempos originais</h4><p>A(C=4, T=10) e B(8, 20) periódicas. C chega em 5 e D em 12, cada uma com duração 1.</p><p>O BS não tem capacidade nem período. Só executa quando não sobra nenhuma periódica pronta. C espera de 5 a 16.</p></div>
+           <div><h4>Quando usar</h4><p>É o mais simples e nunca atrapalha as periódicas, mas o tempo de resposta das aperiódicas é o pior. Com várias CPUs, ocupa as CPUs que sobraram, uma aperiódica por CPU (Q-B10). Não entra em U.</p></div>` },
+  PS: {
+    spec: { from: 0, to: 35, cw: 21,
+      caps: caps([[0, 0], [10, 2], [11, 1], [12, 0], [30, 2], [31, 0]], 35), capMax: 2,
+      rows: [
+        { id: "PS", kind: "server", color: COR.servidor, run: [10, 11, 30] },
+        { id: "A", kind: "periodic", color: COR.periodica, run: ["0-7", "20-27"] },
+        { id: "B", kind: "periodic", color: COR.periodica2, run: ["8-9", "12-19", "28-29", "31-34"] },
+        { id: "C", kind: "aperiodic", color: COR.aperiodica, run: [10, 11] },
+        { id: "D", kind: "aperiodic", color: COR.aperiodica2, run: [30], ready: ["24-29"] }
+      ],
+      events: [{ row: "C", t: 10, type: "arrive" }, { row: "D", t: 24, type: "arrive" }, { row: "C", t: 12, type: "end" }, { row: "D", t: 31, type: "end" }, { row: "PS", t: 12, type: "exhaust" }] },
+    html: `<div><h4>Fig. 2.15 ×2</h4><p>PS(C=2, T=10) com a maior prioridade, A(8, 20) e B(16, 40). C chega em 10 com duração 2 e D em 24 com duração 1.</p><p>A cada ativação, se não há pedido, o PS joga a capacidade fora. Em 20 não havia pedido, então D, que chegou em 24, espera até 30.</p></div>
+           <div><h4>Resultado</h4><p>D responde em <strong>7</strong>. Em 31, a fila esvazia e a capacidade que sobrou é perdida. É o mais simples dos servidores com capacidade, mas é o que mais desperdiça.</p></div>` },
+  DS: {
+    spec: { from: 0, to: 35, cw: 21,
+      caps: caps([[0, 2], [11, 1], [12, 0], [20, 2], [25, 1], [30, 2]], 35), capMax: 2,
+      rows: [
+        { id: "DS", kind: "server", color: COR.servidor, run: [10, 11, 24] },
+        { id: "A", kind: "periodic", color: COR.periodica, run: ["0-7", "20-23", "25-28"], ready: [24] },
+        { id: "B", kind: "periodic", color: COR.periodica2, run: ["8-9", "12-19", "29-34"] },
+        { id: "C", kind: "aperiodic", color: COR.aperiodica, run: [10, 11] },
+        { id: "D", kind: "aperiodic", color: COR.aperiodica2, run: [24] }
+      ],
+      events: [{ row: "C", t: 10, type: "arrive" }, { row: "D", t: 24, type: "arrive" }, { row: "C", t: 12, type: "end" }, { row: "D", t: 25, type: "end" }, { row: "DS", t: 12, type: "exhaust" }] },
+    html: `<div><h4>Fig. 2.16 ×2, mesmo sistema do PS</h4><p>O DS guarda a capacidade durante o período inteiro. Quando D chega em 24, ainda há capacidade: o DS a atende na hora e preempta A.</p></div>
+           <div><h4>Resultado</h4><p>D responde em <strong>1</strong>, contra 7 no PS. A capacidade volta ao máximo a cada período, sem acumular: em 30 ela é 2, não 3.</p></div>` },
+  SS: {
+    spec: { from: 0, to: 37, cw: 20,
+      caps: caps([[0, 5], [10, 4], [13, 3], [17, 2], [18, 1], [29, 3], [36, 5]], 37), capMax: 5,
+      rows: [
+        { id: "A", kind: "periodic", color: COR.periodica, run: ["0-1", "10-11", "20-21", "30-31"] },
+        { id: "SS", kind: "server", color: COR.servidor, run: [9, 12, 16, 17] },
+        { id: "B", kind: "periodic", color: COR.periodica2, run: ["2-8", "13-15", "18-19", "28-29", "32-37"], ready: [9, "10-12", "16-17", "30-31"] },
+        { id: "C", kind: "aperiodic", color: COR.aperiodica, run: [9, 12], ready: ["10-11"] },
+        { id: "D", kind: "aperiodic", color: COR.aperiodica2, run: [16, 17] }
+      ],
+      events: [{ row: "C", t: 9, type: "arrive" }, { row: "D", t: 16, type: "arrive" }, { row: "C", t: 13, type: "end" }, { row: "D", t: 18, type: "end" },
+               { row: "SS", t: 29, type: "replenish" }, { row: "SS", t: 36, type: "replenish" }] },
+    html: `<div><h4>Fig. 2.17 ×2</h4><p>A(2, 10) tem mais prioridade que SS(C=5, T=20), que tem mais que B(12, 28). C chega em 9 e é preemptada por A em 10, mas o intervalo ativo continua aberto. Ele fecha em 13, com 2 gastos.</p></div>
+           <div><h4>Reposição</h4><p>O SS não repõe na ativação. Repõe só o que gastou, em início do intervalo + T: 9 + 20 = 29 (+2). D abre outro intervalo em 16, e a reposição dele vem em 36 (+2). Os círculos com "+" marcam essas reposições.</p></div>` }
+};
+
+const svgSrv = document.getElementById("gantt-srv");
+const resumoSrv = document.getElementById("srv-resumo");
+function escolher(k) {
+  document.querySelectorAll(".abas button").forEach(b => b.setAttribute("aria-selected", b.dataset.srv === k ? "true" : "false"));
+  drawGantt(svgSrv, SERV[k].spec);
+  resumoSrv.innerHTML = SERV[k].html;
+}
+const abas = [...document.querySelectorAll(".abas button")];
+abas.forEach((b, i) => {
+  b.addEventListener("click", () => escolher(b.dataset.srv));
+  b.addEventListener("keydown", e => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const j = (i + (e.key === "ArrowRight" ? 1 : abas.length - 1)) % abas.length;
+    abas[j].focus(); escolher(abas[j].dataset.srv);
+  });
+});
+escolher("BS");
+
+
+/* ---------- 2b. Revisão: o caso R-1 (intervalo ativo do SS) ---------- */
+drawGantt(document.getElementById("gantt-r1"), {
+  from: 0, to: 12, cw: 40, every: 1, capMax: 2,
+  caps: caps([[0, 2], [3, 1], [10, 2]], 12),
+  rows: [
+    { id: "A", kind: "periodic", color: COR.periodica, run: [0, 1, 5, 6, 10, 11], cpu: { 0: "CPU1", 1: "CPU1", 5: "CPU1", 6: "CPU1", 10: "CPU1", 11: "CPU1" } },
+    { id: "SS01", kind: "server", color: COR.servidor, run: [2] },
+    { id: "C", kind: "aperiodic", color: COR.aperiodica, run: [2], ready: [1], cpu: { 2: "CPU1" } }
+  ],
+  events: [{ row: "A", t: 0, type: "arrive" }, { row: "A", t: 5, type: "arrive" }, { row: "A", t: 10, type: "arrive" },
+           { row: "C", t: 1, type: "arrive" }, { row: "C", t: 3, type: "end" }, { row: "SS01", t: 10, type: "replenish" }]
+});
+
+/* ---------- 3. Barra de utilização do B3 ---------- */
+const parcelas = [["t01", .3429], ["t02", .2], ["t03", .2], ["t04", .1176], ["t05", .1579]];
+const total = 1.0184, escalaMax = 1.08;
+const trilho = document.getElementById("trilho");
+const tons = ["#3D5FC4", "#5573CC", "#6D87D4", "#859BDC"];
+parcelas.forEach(([id, v], i) => {
+  const s = document.createElement("div");
+  s.className = "seg" + (i === 4 ? " fora" : "");
+  s.style.width = (v / escalaMax * 100) + "%";
+  if (i < 4) s.style.background = tons[i];
+  s.textContent = id;
+  s.title = id + ": C/T = " + v.toFixed(4).replace(".", ",");
+  trilho.appendChild(s);
+});
+const teto = document.createElement("div");
+teto.className = "teto";
+teto.style.left = (1 / escalaMax * 100) + "%";
+teto.innerHTML = "<span>teto EDF, 1 CPU = 1</span>";
+trilho.appendChild(teto);
+document.querySelector(".util .escala").style.width = (1 / escalaMax * 100) + "%";
+
+/* ---------- 4. Legenda de estilos do B4 ---------- */
+const ESTILOS = [
+  ["periodic", COR.periodica, "Periódica executando", "Cor sólida e CPUk escrito, como no A", false],
+  ["server", COR.servidor, "Servidor executando", "Hachura \"\\\" na cor do servidor, sem CPU escrita", true],
+  ["aperiodic", COR.aperiodica, "Aperiódica ou esporádica executando", "Cor sólida com borda grossa tracejada", true],
+  ["ready", "#fff", "Pronta", "Branco com contorno, igual para todos os tipos", false],
+  ["suspended", "#fff", "Suspensa", "Pontilhado preto, igual ao A", false],
+  ["icon-exhaust", null, "Capacidade esgotada", "O servidor chegou a 0 e as aperiódicas param", true],
+  ["icon-replenish", null, "Reposição de capacidade", "Momento em que o SS recebe de volta o que gastou", true],
+  ["icon-arrive", null, "Chegada e término", "Setas do A, também a cada ocorrência da aperiódica/esporádica; no SS, só no ingresso (D72)", false]
+];
+const estilos = document.getElementById("estilos");
+for (const [kind, color, titulo, desc, novo] of ESTILOS) {
+  const d = document.createElement("div");
+  d.className = "estilo" + (novo ? " novo" : "");
+  const svg = el("svg", { viewBox: "0 0 74 40", width: 74, height: 40, "aria-hidden": "true" });
+  const defs = el("defs", {}, svg);
+  if (kind.startsWith("icon-")) {
+    const tipo = kind.slice(5);
+    if (tipo === "arrive") { icon(svg, "arrive", 24, 14, 20); icon(svg, "end", 50, 14, 20); }
+    else { const gi = el("g", { transform: "translate(37,20) scale(1.8) translate(-37,-20)" }, svg); icon(gi, tipo, 37, 26, 10); }
+  } else {
+    for (let i = 0; i < 2; i++) cell(svg, defs, kind, color, 7 + i * 30, 6, 30, 28, "");
+  }
+  d.appendChild(svg);
+  const txt = document.createElement("div");
+  txt.innerHTML = "<b>" + titulo + "</b><span>" + desc + "</span>";
+  d.appendChild(txt);
+  estilos.appendChild(d);
+}
+
+/* ---------- 5. Mapa de arquivos ---------- */
+const MAPA = [
+  ["simulador/Model.h", "1234", "O contrato do núcleo: tipos de tarefa e servidor, instantes da esporádica, fila de aperiódicas, capacidade, servedBy, intervalo e reposições do SS, ganttCellOf e os eventos de capacidade", "+218 / −26"],
+  ["simulador/Parser.cpp, Parser.h", "123", "Período com sinal, parseSporadicInstants (violação = aviso, D70), avisos dos servidores, teste de admissão na carga (parseConfig) e leitura sem teste (readConfig)", "+278 / −53"],
+  ["simulador/Simulator.cpp, Simulator.h", "123", "Liberação das aperiódicas e esporádicas, updateServers, chooseTasks com os servidores, retirada exclusiva, intervalo ativo do SS (updateSporadicIntervals, D66), stalled e teste no AddTask", "+721 / −101"],
+  ["simulador/Scheduler.cpp, Scheduler.h", "13", "rmKey (Q-B4, D67), Utilization com load/ceiling, utilizationCeiling, DS pela eq. [19] (D68) e admit", "+289 / −5"],
+  ["simulador/GanttRenderer.cpp, GanttRenderer.h", "4", "Hachura do servidor, borda tracejada da aperiódica, ícones de capacidade e legenda", "+155 / −50"],
+  ["simulador/MainWindow.cpp, MainWindow.h", "1234", "Fila de aperiódicas, presas a um servidor (D69), capacidade e servidor de cada tarefa, U e teto no painel", "+100 / −32"],
+  ["simulador/Dialogs.h", "12", "Nova tarefa aceita período zero ou negativo e lista de eventos; situação de cada tarefa no resultado da carga", "+33 / −16"],
+  ["simulador/tests.cpp", "1234", "Cenários calculados à mão, edições, sistemas aleatórios, estilo das células e os testes da revisão: 7031 verificações", "+1430 / −30"],
+  ["simulador/exemplo_b.txt", "", "Novo: exemplo do B, RM com 2 CPUs, PS01, SS01, duas aperiódicas, uma esporádica e uma tarefa recusada", "+9"],
+  ["simulador/telas_projeto_b.pdf", "", "Novo: PDF das telas do B, no lugar do telas_projeto_a.pdf. Fonte em docs/telas-b/", "binário"],
+  ["docs/respostas-professor-b.md", "", "Conversa do professor transcrita e as regras R1 a R17", "+107"],
+  ["docs/projeto-b-teoria.md", "2", "Teoria dos servidores a partir do capítulo 2", "+334"],
+  ["docs/projeto-b-explicacao.md / .html", "1234", "Relatório de cada etapa e da revisão final; este guia de estudo", "novo"],
+  ["docs/design.md", "1234", "Decisões D31 a D72, cada uma com o porquê", "+66 / −9"],
+  ["docs/enunciado.md", "", "Q14, Q15 e as perguntas Q-B4 a Q-B15", "+32 / −2"],
+  ["docs/checklist-B.md", "1234", "B1 a B4 e RG1 a RG6 marcados com evidência", "+68 / −57"],
+  ["docs/testes.md", "1234", "Seções §7b a §7f, que descrevem os testes do B", "+94 / −2"]
+];
+const tbody = document.getElementById("mapa");
+for (const [arq, etapas, oque, linhas] of MAPA) {
+  const tr = document.createElement("tr");
+  const chips = [1, 2, 3, 4].map(n => `<i class="${etapas.includes(String(n)) ? "on" : ""}" title="B${n}">B${n}</i>`).join("");
+  tr.innerHTML = `<td><code>${arq}</code></td><td><span class="etapas">${chips}</span></td><td>${oque}</td><td class="num">${linhas}</td>`;
+  tbody.appendChild(tr);
+}
+
+/* ---------- índice: destaca a seção visível ---------- */
+const links = [...document.querySelectorAll(".indice a")];
+const alvo = new Map(links.map(a => [a.getAttribute("href").slice(1), a]));
+const obs = new IntersectionObserver(ents => {
+  for (const e of ents) if (e.isIntersecting) {
+    links.forEach(a => a.classList.remove("ativo"));
+    const a = alvo.get(e.target.id); if (a) a.classList.add("ativo");
+  }
+}, { rootMargin: "-30% 0px -60% 0px" });
+document.querySelectorAll("#topo, main section").forEach(s => obs.observe(s));
+</script>
+</body>
+</html>

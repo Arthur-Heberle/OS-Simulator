@@ -12,7 +12,10 @@
 //     de runToEnd/jumpTo, fuzz de edições e tempo do passo com 100 tarefas;
 //   - Projeto B: aperiódicas/esporádicas (B1), servidores (B2), teste de
 //     escalonabilidade (B3, §7d: testAdmission e testAdmissionEdits) e o estilo
-//     de cada célula do Gantt (B4, §7e: ganttCellOf).
+//     de cada célula do Gantt (B4, §7e: ganttCellOf);
+//   - revisão final do B (§7f: testReviewFixes): intervalo ativo do SS pelo
+//     capítulo, DS no teste do RM (eq. [19]), sorteio só com empate, avisos
+//     do BS, seta de chegada do SS e esporádica que viola o tempo mínimo.
 // Opções: --rapido reduz o fuzz para 500 sistemas; --grid imprime as grades de
 // G1, G2 e G3.
 //
@@ -869,21 +872,31 @@ static void testParserSporadic() {
     // Diferença exatamente igual ao mínimo é válida ("mínimo" inclui o próprio valor).
     CHECK(parse("RM;2;1\nE1;FF0000;0;1;-5;;0,5,10\n").ok());
 
-    // Propriedade de tempo mínimo violada [B1.3]: erro com linha, tarefa, os
-    // dois instantes, a distância e o mínimo [A3.3.6]; nada é carregado.
-    const ParseResult close = parse("RM;2;1\nE1;FF0000;0;1;-5;;0,4,10\n");
-    CHECK(!close.ok());
-    CHECK(hasMessage(close.errors, {"Linha 2", "'E1'", "0 e 4", "4 tick(s)", "|periodo| = 5"}));
+    // Propriedade de tempo mínimo violada [B1.3] (D70): aviso com linha,
+    // tarefa, os dois instantes, a distância e o mínimo [A3.3.6]; o arquivo
+    // carrega [A3.3.7] e só a esporádica fica fora da simulação.
+    const ParseResult close = parse("RM;2;1\nT1;00AA00;0;1;10;10\nE1;FF0000;0;1;-5;;0,4,10\n");
+    CHECK(close.ok());
+    CHECK(hasMessage(close.warnings, {"Linha 3", "'E1'", "0 e 4", "4 tick(s)", "|periodo| = 5"}));
+    CHECK(hasMessage(close.warnings, {"Linha 3", "'E1'", "fora da simulação"}));
+    CHECK(close.config.tasks[1].ignored);
+    CHECK(hasMessage({close.config.tasks[1].ignoredReason}, {"intervalo mínimo", "= 5"}));
+    CHECK(!close.config.tasks[0].ignored);                     // as demais tarefas seguem
     const ParseResult twoViolations = parse("RM;2;1\nE1;FF0000;0;1;-5;;0,4,6\n");
-    CHECK_EQ(twoViolations.errors.size(), 2u);                  // todas as violações de uma vez
-    CHECK(!parse("RM;2;1\nE1;FF0000;0;1;-2;;3,3\n").ok());      // instante repetido: distância 0
+    CHECK(twoViolations.ok());
+    int violationWarnings = 0;                                   // todas as violações de uma vez
+    for (const std::string& w : twoViolations.warnings) {
+        if (w.find("menos que o intervalo mínimo") != std::string::npos) ++violationWarnings;
+    }
+    CHECK_EQ(violationWarnings, 2);
+    CHECK(parse("RM;2;1\nE1;FF0000;0;1;-2;;3,3\n").config.tasks[0].ignored);  // instante repetido: distância 0
 
     // Fora de ordem: ordena com aviso (D31) e verifica o mínimo na ordem crescente.
     const ParseResult unsorted = parse("RM;2;1\nE1;FF0000;0;1;-3;;9,0,4\n");
     CHECK(unsorted.ok());
     CHECK(unsorted.config.tasks[0].sporadicOffsets == std::vector<Tick>({0, 4, 9}));
     CHECK(hasMessage(unsorted.warnings, {"Linha 2", "'E1'", "ordenados", "0,4,9"}));
-    CHECK(hasMessage(parse("RM;2;1\nE1;FF0000;0;1;-3;;6,0,4\n").errors, {"4 e 6", "2 tick(s)"}));
+    CHECK(hasMessage(parse("RM;2;1\nE1;FF0000;0;1;-3;;6,0,4\n").warnings, {"4 e 6", "2 tick(s)"}));
 
     // Instante inválido: não inteiro, negativo, separador errado (';' em vez de ',').
     CHECK(hasMessage(parse("RM;2;1\nE1;FF0000;0;1;-5;;0,x,10\n").errors,
@@ -1924,7 +1937,10 @@ static void testAperiodicEdits() {
     // Revisto no B3: até o B2 era |período| 2 com instantes 0 e 2, mas sem
     // servidor a esporádica entra no teste como C/|periodo| (D50) e 1/2 levaria
     // U a 1,0833 > 0,7798: recusada. Com |período| 6, U = 0,75 <= 0,7798.
-    // Grade 3..15: "- 1 S 2 2 1 - - - 1 2 S 2": S preempta T2 em 14.
+    // Grade 3..15: "- 1 S 2 2 1 - - - 1 2 2 S". No RM a esporádica tem a
+    // prioridade do intervalo mínimo |periodo| = 6 (D67), a mesma de T2
+    // (período 6): em 14, T2 já executava e fica (critério 1 do A4.3); S
+    // executa em 15 e cumpre o prazo 16.
     Simulator sp = loadSim(G1_TEXT);
     stepTo(sp, 3);
     Edit s = makeEdit(EditKind::AddTask);
@@ -1950,17 +1966,18 @@ static void testAperiodicEdits() {
     const std::vector<SystemSnapshot>& h = sp.history();
     std::string grid;
     for (Tick k = 3; k < 16; ++k) grid += (grid.empty() ? "" : " ") + taskOn(h, k, 0);
-    CHECK_EQ(grid, std::string("- 1 S 2 2 1 - - - 1 2 S 2"));
-    CHECK(occTicks(h, OccurrenceType::Preemption, T2) == V({14}));
-    CHECK(occTicks(h, OccurrenceType::Termination, S) == V({6, 15}));
-    CHECK(occTicks(h, OccurrenceType::TaskFinished, S) == V({15}));
+    CHECK_EQ(grid, std::string("- 1 S 2 2 1 - - - 1 2 2 S"));
+    CHECK(occTicks(h, OccurrenceType::Preemption, T2).empty());
+    CHECK(occTicks(h, OccurrenceType::Termination, S) == V({6, 16}));
+    CHECK(occTicks(h, OccurrenceType::TaskFinished, S) == V({16}));
     CHECK_EQ(countOcc(h, OccurrenceType::DeadlineMiss, -1), 0);
     CHECK(noViolations(checkInvariants(h)));
     CHECK(sp.jumpTo(6).message.empty());                      // S dormente entre as ocorrências
     expectRefused(sp, makeEdit(EditKind::ActivateNow, S), "não podem ser antecipadas");
 
-    // AddTask de esporádica que viola o intervalo mínimo: recusada pelo parser
-    // (antes do teste de escalonabilidade).
+    // AddTask de esporádica que viola o intervalo mínimo: o parser a deixaria
+    // ignorada (D70), então ela não é criada, com o motivo (antes do teste de
+    // escalonabilidade).
     Simulator bad = loadSim(G1_TEXT);
     s.newTask.rawEvents = "0,1";
     expectRefused(bad, s, "intervalo mínimo");
@@ -2696,6 +2713,125 @@ static void testAdmissionEdits() {
     CHECK(noViolations(checkInvariants(wide.history())));
 }
 
+// -----------------------------------------------------------------------------
+// Revisão final do B (docs/testes.md §7f): correções D66–D72
+// -----------------------------------------------------------------------------
+
+static void testReviewFixes() {
+    using V = std::vector<Tick>;
+
+    // R-1 (D66) — intervalo ativo do SS pela regra do capítulo, 1 CPU, RM:
+    // A(2,5) > SS(C=2, T=10). A executa desde 0, então o nível do SS já está
+    // ativo em 0 (capítulo §2.8.1: pi ativo quando pi <= ps; Fig. 2.17, t = 0).
+    // C chega em 1 (dur. 1) e executa em 2 pelo SS; em 3 a CPU fica livre e o
+    // intervalo [0, 3) fecha: reposição de 1 em 0 + 10 = 10 (a regra antiga,
+    // "pedido pendente e capacidade", dava 11).
+    {
+        const std::vector<SystemSnapshot> h =
+            runConfig("RM;2;1\nA;FF0000;0;2;5;5\nSS01;00AA00;0;2;10;10\nC;AA00AA;1;1;0\n");
+        const int SS = 1, C = 2;
+        CHECK_EQ(h[0].tasks[SS].ssIntervalStart, 0);
+        CHECK_EQ(h[2].tasks[C].servedBy, SS);
+        CHECK_EQ(h[3].tasks[SS].ssIntervalStart, -1);
+        CHECK_EQ(replenishmentsAt(h, 3, SS), std::string("(10,1)"));
+        CHECK_EQ(budgetAt(h, 9, SS), 1);
+        CHECK_EQ(budgetAt(h, 10, SS), 2);
+        CHECK(occTicks(h, OccurrenceType::BudgetReplenished, SS) == V({10}));
+    }
+
+    // R-2 (D66) — um intervalo só enquanto o nível continua ativo: A(2,4) >
+    // SS(C=2, T=10). C chega em 3 e executa em 3 (abre o intervalo em 3); A
+    // executa em 4 e 5 (nível ainda ativo); D chega em 5 e executa em 6. O
+    // consumo das duas (2) volta junto em 3 + 10 = 13. A capacidade acaba
+    // depois do tick 6 e fecha o intervalo. (Com a regra antiga: +1 em 13 e
+    // +1 em 15.)
+    {
+        const std::vector<SystemSnapshot> h =
+            runConfig("RM;2;1\nA;FF0000;0;2;4;4\nSS01;00AA00;0;2;10;10\nC;AA00AA;3;1;0\nD;0000FF;5;1;0\n");
+        const int SS = 1;
+        CHECK_EQ(gridOf(h, 0, 8), std::string("A A - C A A D -"));
+        CHECK_EQ(h[3].tasks[SS].ssIntervalStart, 3);
+        CHECK_EQ(h[5].tasks[SS].ssIntervalStart, 3);
+        CHECK_EQ(replenishmentsAt(h, 7, SS), std::string("(13,2)"));
+        CHECK_EQ(budgetAt(h, 12, SS), 0);
+        CHECK_EQ(budgetAt(h, 13, SS), 2);
+    }
+
+    // R-3 (D71) — sem sorteio quando o servidor está sozinho no grupo: 2 CPUs,
+    // T1 (período 10) fica com uma; SS01 (período 20) tem A1 e A2 e só uma
+    // CPU livre. Não há empate: A1 (primeira na fila, FIFO) executa e nenhum
+    // ícone de sorteio aparece.
+    {
+        const std::vector<SystemSnapshot> h =
+            runConfig("RM;1;2\nT1;FF0000;0;5;10;10\nSS01;00AA00;0;4;20;20\nA1;AA00AA;0;2;0\nA2;0000FF;0;2;0\n");
+        CHECK_EQ(countOcc(h, OccurrenceType::TieBreakDraw, -1), 0);
+        CHECK_EQ(taskOn(h, 0, 0) + taskOn(h, 0, 1), std::string("T1A1"));
+    }
+    // Empate de verdade continua sorteando (G3: 3 tarefas iguais, 2 CPUs).
+    CHECK(countOcc(runConfig(G3_TEXT), OccurrenceType::TieBreakDraw, -1) > 0);
+
+    // R-4 (D68) — DS no teste do RM pela eq. [19] do capítulo:
+    // U_P <= m·ln((U_DS + 2)/(2·U_DS + 1)). Com U_DS = 1/5 = 0,2 o teto é
+    // ln(2,2/1,4) = 0,4520. T1 (0,3) cabe; T2 (0,2) levaria U_P a 0,5:
+    // recusada (pelo teste antigo, U = 0,7 <= 0,7798 seria aceita). No EDF o
+    // DS é periódica comum (R4): U = 0,7 <= 1, aceita.
+    {
+        Utilization u = systemUtilization({makeTask("T1", 3, 10), makeTask("DS01", 1, 5)});
+        CHECK(near(u.load("RM"), 0.3));
+        CHECK(near(u.ceiling("RM", 1), 0.4520));
+        CHECK(near(u.ceiling("RM", 2), 0.9040));     // × m (R10)
+        CHECK(near(u.load("EDF"), 0.5));
+        const Admission rm = admit("RM", 1, u, makeTask("T2", 2, 10));
+        CHECK(!rm.accepted);
+        CHECK(rm.message.find("eq. [19]") != std::string::npos);
+        CHECK(rm.message.find("U periódica (sem os DS) com a tarefa = 0,5000 > ") != std::string::npos);
+        CHECK(admit("EDF", 1, u, makeTask("T2", 2, 10)).accepted);
+        CHECK(admit("RM", 2, u, makeTask("T2", 2, 10)).accepted);   // 0,5 <= 0,9040
+        // O DS que chega depois baixa o teto: T1 + T2 = 0,5 > 0,4520, recusado.
+        const Admission ds = admit("RM", 1, systemUtilization({makeTask("T1", 3, 10), makeTask("T2", 2, 10)}),
+                                   makeTask("DS01", 1, 5));
+        CHECK(!ds.accepted);
+        CHECK(ds.message.find("Deferrable Server: U_DS = C_s/T_s = 1/5 = 0,2000") != std::string::npos);
+        // PS e SS continuam como periódicas comuns no RM (capítulo p. 51 e 55).
+        CHECK(admit("RM", 1, systemUtilization({makeTask("T1", 3, 10), makeTask("PS01", 1, 5)}),
+                    makeTask("T2", 2, 10)).accepted);
+    }
+
+    // R-5 (D42) — o BS não recebe os avisos de prazo/duração do período, que
+    // contradiriam o aviso de que esses campos não limitam nada.
+    {
+        const ParseResult bs = parse("RM;2;1\nT1;FF0000;0;1;5;5\nBS01;00FF00;0;7;3;\nA;0000FF;0;2;0\n");
+        CHECK(bs.ok());
+        CHECK(hasMessage(bs.warnings, {"Linha 3", "'BS01'", "Background Server"}));
+        CHECK(!hasMessage(bs.warnings, {"'BS01'", "duração"}));
+        CHECK(!hasMessage(bs.warnings, {"'BS01'", "Usando o período"}));
+        CHECK_EQ(bs.config.tasks[1].deadline, 3);
+    }
+
+    // R-6 (D72) — o SS só tem seta de chegada no ingresso: a ativação dele não
+    // repõe nada (a reposição tem ícone próprio). PS e DS seguem com a seta a
+    // cada ativação, porque nela a capacidade volta cheia.
+    {
+        const std::vector<SystemSnapshot> h = runConfig(PROF_SS_TEXT);
+        CHECK(occTicks(h, OccurrenceType::Arrival, 0) == V({0}));
+        const std::vector<SystemSnapshot> ps =
+            runConfig("RM;2;1\nPS01;808000;0;2;10;10\nA;FF0000;0;8;20;20\nC;00AA00;10;2;0\n");
+        const V arrivals = occTicks(ps, OccurrenceType::Arrival, 0);
+        CHECK(arrivals.size() >= 3 && V(arrivals.begin(), arrivals.begin() + 3) == V({0, 10, 20}));
+    }
+
+    // R-7 (D70) — AddTask de esporádica sem instantes: recusada com o motivo
+    // (no arquivo ela fica listada como ignorada; criada na mão, não entra).
+    {
+        Simulator sim = loadSim(G1_TEXT);
+        Edit add = makeEdit(EditKind::AddTask);
+        add.newTask.id = "S";
+        add.newTask.duration = 1;
+        add.newTask.period = -5;
+        expectRefused(sim, add, "não seria simulada");
+    }
+}
+
 // Executa todos os testes e imprime o placar "N checks, M falhas".
 int main(int argc, char* argv[]) {
     // 'sim_tests --grid': imprime as grades de G1, G2 (RM e EDF) e G3 e sai.
@@ -2750,6 +2886,7 @@ int main(int argc, char* argv[]) {
     testServerFuzz(quick ? 100 : 1000);
     testAdmission();
     testAdmissionEdits();
+    testReviewFixes();
 
     std::cout << g_checks << " checks, " << g_fails << " falhas\n";
     return g_fails == 0 ? 0 : 1;

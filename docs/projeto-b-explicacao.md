@@ -476,3 +476,24 @@ O PDF do capítulo foi lido com `pdftotext` (§2.8.1, p. 49–57). Sem ferrament
 **Pendência de entrega (não é código):** as regras de entrega pedem um PDF com todas as telas e a explicação de cada elemento. O `telas_projeto_a.pdf` é do A: a legenda e as telas ganharam elementos do B (hachura do servidor, borda tracejada, fila de aperiódicas, ícones D65) e o PDF precisa ser refeito para o B.
 
 **Build e testes no fim da auditoria:** 0 warnings; `sim_tests`: 6985 checks, 0 falhas (eram 6172).
+
+## Revisão final do Projeto B (06/12/2026)
+
+Revisão completa pelo `docs/prompt-revisao-projeto-b.md`, com um simulador independente em Python (fora do repositório) comparado instante a instante com o motor: 6 945 sistemas sorteados, 803 575 instantes. Ela achou dez pontos; todos foram corrigidos na branch `fix/revisao-b`, com teste (`testReviewFixes`, `docs/testes.md` §7f).
+
+| # | Problema | Correção |
+|---|---|---|
+| 1 | O intervalo ativo do SS seguia "pedido pendente e capacidade" (R9). Com uma tarefa mais prioritária ocupando a CPU antes do pedido, a reposição saía depois do que o capítulo manda (11 em vez de 10) | Regra do capítulo pela prioridade, estendida a m CPUs (**D66**). Pedido + capacidade continua implicando "ativo", então a R9 e o exemplo do professor não mudam |
+| 2 | Uma esporádica com instantes a menos de \|periodo\| fazia o **arquivo inteiro** falhar (contra o A3.3.7) | Aviso; só a esporádica fica fora da simulação (**D70**). Resolve a dúvida 6 da auditoria |
+| 3 | Ícone de sorteio quando um servidor estava sozinho no grupo de prioridade | Sorteio só com empate real (**D71**) |
+| 4 | No RM, o DS entrava no teste como C/T; o capítulo diz que ele "não é captado pelo teste do RM" | Eq. [19] do capítulo no teto (**D68**) |
+| 5 | Aperiódica presa a um servidor sem capacidade sumia do painel de estado (não estava em fila nenhuma) | Linha "Presas a um servidor, esperando" e motivo no detalhe (**D69**) |
+| 6 | O BS recebia avisos de prazo/duração que contradiziam o aviso "esses campos não limitam nada" | Esses avisos não saem para o BS |
+| 7 | O SS tinha seta de chegada a cada período, sugerindo uma reposição que não existe | Seta só no ingresso; PS/DS com "repõe a capacidade" (**D72**) |
+| 8 | `CLAUDE.md`/`AGENTS.md` citavam só D1–D30 | D1–D72, nos dois arquivos |
+| 9 | Comentário em inglês em `runOneTick`; `TaskKind::Server` nunca usado | Comentário em português; `Server` removido do `Model.h` (servidor = `Periodic` + `ServerType`) |
+| 10 | No RM sem servidor, a esporádica tinha a prioridade do prazo, mas o teste do B3 usava \|periodo\| | Prioridade pelo \|periodo\| (**D67**, Q-B4) |
+
+A dúvida 2 da auditoria (intervalo ativo do SS) fica resolvida pela D66. O `exemplo_b.txt` não muda (fim em 111). O `telas_projeto_b.pdf` foi regerado: Tela 1 e Gantt novos (seta do SS, linha "Presas a um servidor") e o texto das tabelas atualizado.
+
+**Build e testes no fim da revisão:** 0 warnings; `sim_tests`: 7031 checks, 0 falhas.

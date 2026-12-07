@@ -406,14 +406,17 @@ bool readTaskInt(const std::vector<std::string>& fields, std::size_t index,
 // no fim) são ignorados, como os espaços [A3.3.6]. Instantes fora de ordem
 // são ordenados com aviso: a ordem não muda o significado de "liberar em
 // ingresso + instante", e na dúvida o arquivo deve carregar [A3.3.7]. Depois,
-// verifica a propriedade de tempo mínimo: dois instantes consecutivos a menos
-// de 'minGap' = |periodo| ticks é erro, com os dois instantes e a distância
-// [A3.3.6]. Devolve false se houve erro; os instantes válidos ficam em 'out'.
+// verifica a propriedade de tempo mínimo [B1.3]: dois instantes consecutivos a
+// menos de 'minGap' = |periodo| ticks geram um aviso cada, com os dois
+// instantes e a distância [A3.3.6], e 'minGapOk' fica false (quem chama deixa
+// a tarefa fora da simulação, D70). Devolve false só se algum instante é
+// inválido (erro do arquivo); os instantes válidos ficam em 'out'.
 bool parseSporadicInstants(const std::string& raw, Tick minGap, const std::string& id,
-                           int lineNumber, ParseResult& result, std::vector<Tick>& out) {
+                           int lineNumber, ParseResult& result, std::vector<Tick>& out, bool& minGapOk) {
     const std::string line = std::to_string(lineNumber);
     out.clear();
     bool ok = true;
+    minGapOk = true;
 
     std::stringstream stream(raw);
     std::string item;
@@ -446,7 +449,7 @@ bool parseSporadicInstants(const std::string& raw, Tick minGap, const std::strin
             addMessage(result, MsgCode::SporadicMinInterval,
                        {line, id, std::to_string(out[k - 1]), std::to_string(out[k]),
                         std::to_string(gap), std::to_string(minGap)});
-            ok = false;
+            minGapOk = false;
         }
     }
     return ok;
@@ -502,10 +505,11 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
     // Na esporádica ela é a lista de instantes, validada aqui para que um
     // erro nela impeça a tarefa de entrar, como nos outros campos [B1.3].
     task.rawEvents = eventsText(fields);
+    bool minGapOk = true;  // propriedade de tempo mínimo da esporádica [B1.3]
     if (task.period < 0) {
         task.kind = TaskKind::Sporadic;
         ok = parseSporadicInstants(task.rawEvents, -task.period, task.id, lineNumber, result,
-                                   task.sporadicOffsets) && ok;
+                                   task.sporadicOffsets, minGapOk) && ok;
     } else if (task.period == 0) {
         task.kind = TaskKind::Aperiodic;  // ativada uma vez, no ingresso [B1.2]
     }
@@ -543,6 +547,15 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
             task.ignored = true;
             task.ignoredReason = "esporádica sem instantes em lista_eventos: nunca é ativada";
             addMessage(result, MsgCode::SporadicEmpty, {line, task.id});
+        } else if (!minGapOk) {
+            // Viola o tempo mínimo [B1.3]: carregada, mas não simulada (D70).
+            // Simular ocorrências mais próximas que |periodo| contradiria a
+            // definição de esporádica; recusar o arquivo inteiro impediria de
+            // simular as outras tarefas de um arquivo no formato [A3.3.7].
+            task.ignored = true;
+            task.ignoredReason = "os instantes da esporádica violam o intervalo mínimo |periodo| = " +
+                                 std::to_string(minGap) + " (B1.3)";
+            addMessage(result, MsgCode::SporadicIgnored, {line, task.id});
         } else {
             // Prazo vazio ou 0 = intervalo mínimo, como o período na periódica (D33).
             if (task.deadline == 0) {
@@ -573,14 +586,20 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
                        {line, task.id, names[static_cast<int>(task.server)], std::to_string(task.duration),
                         std::to_string(task.period)});
         }
-        if (task.deadline == 0) {
+        if (task.server == ServerType::BS) {
+            // O BS não usa duracao, periodo nem prazo (R3, D42): o aviso
+            // ServerBackground já diz isso, e os avisos de prazo e duração
+            // abaixo o contradiriam. O prazo vazio recebe o período só para
+            // o TCB e o "Salvar configuração" ficarem completos.
+            if (task.deadline == 0) task.deadline = task.period;
+        } else if (task.deadline == 0) {
             task.deadline = task.period;
             addMessage(result, MsgCode::DefaultDeadline, {line, task.id, std::to_string(task.period)});
         } else if (task.deadline > task.period) {
             addMessage(result, MsgCode::DeadlineAfterPeriod,
                        {line, std::to_string(task.deadline), task.id, std::to_string(task.period)});
         }
-        if (task.duration > task.period) {
+        if (task.server != ServerType::BS && task.duration > task.period) {
             addMessage(result, MsgCode::DurationAfterPeriod,
                        {line, std::to_string(task.duration), task.id, std::to_string(task.period)});
         }

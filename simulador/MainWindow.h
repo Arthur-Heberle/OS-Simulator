@@ -14,11 +14,13 @@
 // Projeto B: a tela mostra a fila de aperiódicas/esporádicas, a capacidade
 // restante dos servidores e quem atende cada aperiódica (coluna "Restante",
 // "Observação", detalhe da tarefa e painel de CPUs), e o painel de
-// utilização usa as mesmas contas do teste de escalonabilidade.
+// utilização usa as mesmas contas do teste de escalonabilidade (com o DS no
+// teto, no RM). O painel de estado lista as aperiódicas presas a um servidor
+// que esperam CPU ou capacidade (D69).
 //
 // Requisitos: RG1–RG4, A1.2, A1.5 (A1.5.1–A1.5.3), A2.3, A2.4, A3.1, A3.3.4,
 // A3.3.6, A3.4, A5, B1.1–B1.3, B2.2, B3. Decisões: D15, D16, D21, D26, D28,
-// D34, D36, D39, D47, D50, D53, design.md §9–§11.
+// D34, D36, D39, D47, D50, D53, D68, D69, design.md §9–§11.
 // =============================================================================
 #pragma once
 
