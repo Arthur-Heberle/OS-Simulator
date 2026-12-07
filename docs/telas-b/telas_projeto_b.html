@@ -22,7 +22,6 @@
   figcaption { font-style: italic; font-size: 9pt; color: #444; margin-top: 3pt; }
   code, pre { font-family: Consolas, monospace; font-size: 9.5pt; }
   pre { background: #f4f4f4; border: 1px solid #ddd; padding: 5pt 7pt; }
-  .new { background: #fff4c2; }
   .landscape { page: wide; }
   @page wide { size: A4 landscape; margin: 10mm; }
 </style>
@@ -33,7 +32,7 @@
 <p class="sub">Simulador de SO multitarefa de tempo real · UTFPR, Sistemas Operacionais · 06/12/2026</p>
 
 <h2>Introdução</h2>
-<p>Este documento mostra as seis telas do simulador no Projeto B e explica, para cada elemento visual, o que ele mostra e de onde vem a informação exibida. Ele substitui o PDF das telas do Projeto A: as telas são as mesmas, agora com os elementos do B (tarefas aperiódicas e esporádicas, servidores, teste de escalonabilidade e o novo estilo do Gantt). As linhas <span class="new">destacadas em amarelo</span> nas tabelas são o que mudou ou entrou no Projeto B.</p>
+<p>Este documento mostra as seis telas do simulador no Projeto B e explica, para cada elemento visual, o que ele mostra e de onde vem a informação exibida.</p>
 <p><b>Como ler.</b> Cada tela tem um número (Tela 1 a Tela 6) e cada elemento um código E&lt;tela&gt;.&lt;n&gt;. O mesmo código aparece nos comentários do código-fonte, no formato <code>// [TELA 1 / E1.4] origem: ...</code>, para que cada elemento possa ser localizado no código.</p>
 <p><b>De onde vem a informação.</b> A interface não calcula a simulação: ela só exibe o estado guardado pelo núcleo. Todo o estado de um instante fica num <code>SystemSnapshot</code>, e o <code>Simulator</code> guarda um snapshot por instante (<code>history</code>) e um cursor para o instante exibido. Por isso a maior parte dos elementos tem como origem <code>history[cursor]</code>, o snapshot do instante atual. Os dados de cada tarefa vêm da <code>Task</code>, que é o TCB (A1.3). No B, o TCB também guarda o tipo da tarefa (<code>kind</code>: periódica, aperiódica ou esporádica, B1.2), o tipo de servidor (<code>server</code>: BS, PS, DS ou SS, lido do prefixo do ID, B2), a capacidade restante do servidor (<code>serverBudget</code>) e qual servidor atende a aperiódica (<code>servedBy</code>, B2.2). A fila compartilhada de aperiódicas/esporádicas prontas é <code>SystemSnapshot::aperiodicQueue</code>.</p>
 <p>Todas as figuras usam o arquivo <code>exemplo_b.txt</code>, entregue junto com o código e explicado no fim deste documento.</p>
@@ -41,7 +40,7 @@
 <!-- ===================================================================== -->
 <h2>Tela 1 — Janela principal</h2>
 <p>A janela principal concentra o controle da simulação, o gráfico de Gantt e o modo depurador (A1.5.1). O título da janela mostra o nome do arquivo de configuração carregado.</p>
-<figure><img src="tela1.png" alt="Janela principal"><figcaption>Figura 1 — Janela principal com o exemplo_b.txt no instante 13, em modo passo a passo. A aperiódica A1 executa na CPU1 dentro do servidor SS01 e acaba de perder o prazo; A2 espera na fila de aperiódicas.</figcaption></figure>
+<figure><img src="tela1.png" alt="Janela principal"><figcaption>Figura 1 — Janela principal com o exemplo_b.txt no instante 13, em modo passo a passo. A aperiódica A1 executa na CPU1 dentro do servidor SS01 e acaba de perder o prazo; A2 está presa ao PS01, que a retirou da fila em 10 e ficou sem capacidade em 11 (linha "Presas a um servidor" no Estado do sistema).</figcaption></figure>
 
 <table>
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
@@ -55,9 +54,9 @@
 <tr><td>E1.4 Gráfico de Gantt</td><td>Tarefas, servidores, CPUs e legenda; detalhado abaixo</td><td><code>Simulator::history()[0 .. cursor]</code> desenhado pelo <code>GanttRenderer</code></td></tr>
 <tr><td>E1.6 Estado do sistema</td><td>Painel à direita com relógio, CPUs, filas e utilização; detalhado abaixo</td><td><code>history[cursor]</code></td></tr>
 <tr><td>E1.7 Tabela de TCBs</td><td>Uma linha por tarefa, com todos os campos do TCB; detalhada abaixo</td><td><code>SystemSnapshot::tasks</code> de <code>history[cursor]</code></td></tr>
-<tr class="new"><td>E1.8 Detalhe da tarefa</td><td>Estado da tarefa selecionada e a CPU; <b>no B:</b> "Atendida pelo servidor X" para a aperiódica/esporádica, "Capacidade restante: c de C" para o servidor PS/DS/SS; ocorrência atual (restante, prazo absoluto ou "sem prazo", e se perdeu o prazo)</td><td>TCB da tarefa selecionada em <code>history[cursor]</code>: <code>state</code>, <code>cpu</code>, <code>servedBy</code>, <code>serverBudget</code>, <code>jobs.front()</code></td></tr>
-<tr class="new"><td>E1.9 Ações da tarefa</td><td>Suspender, Retomar, Ativar agora, Forçar término, Remover, Editar parâmetros (A3.4). Só as válidas para o estado atual ficam habilitadas; <b>no B</b>, "Ativar agora" fica desabilitado na aperiódica/esporádica, cujas ativações vêm do ingresso e da lista de eventos (D36)</td><td><code>Task::state</code> e <code>Task::kind</code> da tarefa selecionada</td></tr>
-<tr class="new"><td>E1.10 Registro</td><td>Linhas "t=N" com as ocorrências de cada instante, edições, avisos e erros (até 5000 linhas). <b>No B</b> aparecem também a ativação do servidor, a capacidade esgotada e a reposição de capacidade do SS, e as recusas do teste de escalonabilidade</td><td><code>SystemSnapshot::occurrences</code> de cada instante e as mensagens do parser e das edições</td></tr>
+<tr><td>E1.8 Detalhe da tarefa</td><td>Estado da tarefa selecionada e a CPU; <b>no B:</b> "Atendida pelo servidor X" para a aperiódica/esporádica (com "esperando a capacidade do servidor voltar" ou "esperando o servidor ganhar uma CPU" quando ela está pronta e parada, D69), "Capacidade restante: c de C" para o servidor PS/DS/SS; ocorrência atual (restante, prazo absoluto ou "sem prazo", e se perdeu o prazo)</td><td>TCB da tarefa selecionada em <code>history[cursor]</code>: <code>state</code>, <code>cpu</code>, <code>servedBy</code>, <code>serverBudget</code>, <code>jobs.front()</code></td></tr>
+<tr><td>E1.9 Ações da tarefa</td><td>Suspender, Retomar, Ativar agora, Forçar término, Remover, Editar parâmetros (A3.4). Só as válidas para o estado atual ficam habilitadas; <b>no B</b>, "Ativar agora" fica desabilitado na aperiódica/esporádica, cujas ativações vêm do ingresso e da lista de eventos (D36)</td><td><code>Task::state</code> e <code>Task::kind</code> da tarefa selecionada</td></tr>
+<tr><td>E1.10 Registro</td><td>Linhas "t=N" com as ocorrências de cada instante, edições, avisos e erros (até 5000 linhas). <b>No B</b> aparecem também a ativação do PS/DS ("repõe a capacidade"), o ingresso do SS, a capacidade esgotada e a reposição de capacidade do SS, e as recusas do teste de escalonabilidade</td><td><code>SystemSnapshot::occurrences</code> de cada instante e as mensagens do parser e das edições</td></tr>
 </table>
 
 <h3>E1.4 — Gráfico de Gantt</h3>
@@ -65,13 +64,13 @@
 <table>
 <tr><th>Elemento</th><th>Representação</th><th>Origem da informação</th></tr>
 <tr><td>Tarefa periódica executando</td><td>Barra sólida na cor da tarefa com o rótulo CPUk (A2.1)</td><td><code>Task::state == Running</code> e <code>Task::cpu</code> de cada snapshot</td></tr>
-<tr class="new"><td>Aperiódica/esporádica executando</td><td>Barra sólida na cor da tarefa com <b>borda preta grossa tracejada</b> (sobre um contorno branco, para aparecer em qualquer cor) e o rótulo CPUk (B4, D60). No painel de CPUs, o rótulo é "A1 (SS01)": tarefa e servidor que a atende (D62)</td><td><code>Task::kind</code> (aperiódica ou esporádica) com <code>state == Running</code>; servidor em <code>Task::servedBy</code></td></tr>
-<tr class="new"><td>Servidor executando</td><td><b>Hachura diagonal "\" na cor do servidor</b> sobre fundo branco, sem rótulo de CPU: o servidor não ocupa uma CPU própria, ele executa por meio das aperiódicas que atende (B4, D59)</td><td>Servidor (<code>Task::server != None</code>) com <code>state == Running</code></td></tr>
+<tr><td>Aperiódica/esporádica executando</td><td>Barra sólida na cor da tarefa com <b>borda preta grossa tracejada</b> (sobre um contorno branco, para aparecer em qualquer cor) e o rótulo CPUk (B4, D60). No painel de CPUs, o rótulo é "A1 (SS01)": tarefa e servidor que a atende (D62)</td><td><code>Task::kind</code> (aperiódica ou esporádica) com <code>state == Running</code>; servidor em <code>Task::servedBy</code></td></tr>
+<tr><td>Servidor executando</td><td><b>Hachura diagonal "\" na cor do servidor</b> sobre fundo branco, sem rótulo de CPU: o servidor não ocupa uma CPU própria, ele executa por meio das aperiódicas que atende (B4, D59)</td><td>Servidor (<code>Task::server != None</code>) com <code>state == Running</code></td></tr>
 <tr><td>Tarefa pronta</td><td>Retângulo branco com contorno (ausência de cor, A2.1). Uma aperiódica na fila de aperiódicas também aparece assim</td><td><code>Task::state == Ready</code></td></tr>
 <tr><td>Tarefa suspensa</td><td>Preto pontilhado (A2.1)</td><td><code>Task::state == Suspended</code></td></tr>
 <tr><td>Fora do sistema, dormente ou terminada</td><td>Nada desenhado</td><td><code>NotArrived</code>, <code>Dormant</code> ou <code>Terminated</code></td></tr>
 <tr><td>CPU desligada</td><td>Hachura cinza diagonal na linha da CPU (A1.2)</td><td><code>CPU::on == false</code></td></tr>
-<tr class="new"><td>Chegada</td><td>Seta verde para cima, a cada ativação (A2.2). No B marca também cada ocorrência da aperiódica/esporádica e cada ativação do servidor</td><td>Ocorrência <code>Arrival</code></td></tr>
+<tr><td>Chegada</td><td>Seta verde para cima, a cada ativação (A2.2). No B marca também cada ocorrência da aperiódica/esporádica, cada ativação do PS/DS (que repõe a capacidade) e só o ingresso do SS, cuja capacidade não volta por período, e sim pela reposição (D72)</td><td>Ocorrência <code>Arrival</code></td></tr>
 <tr><td>Término de uma ocorrência</td><td>Seta azul para baixo (A2.2)</td><td>Ocorrência <code>Termination</code></td></tr>
 <tr><td>Fim da tarefa</td><td>Seta azul para baixo com barra (última ocorrência)</td><td>Ocorrência <code>TaskFinished</code></td></tr>
 <tr><td>Perda de prazo</td><td>X vermelho com linha tracejada (A3.3). No B vale também para a aperiódica/esporádica com prazo</td><td>Ocorrência <code>DeadlineMiss</code></td></tr>
@@ -80,45 +79,45 @@
 <tr><td>Sorteio no desempate</td><td>Dado, na tarefa sorteada (A4.3)</td><td>Ocorrência <code>TieBreakDraw</code></td></tr>
 <tr><td>CPU liga / desliga</td><td>Símbolo de liga/desliga verde / cinza cortado</td><td>Ocorrências <code>CpuOn</code> e <code>CpuOff</code></td></tr>
 <tr><td>Edição manual</td><td>Losango magenta</td><td>Ocorrência <code>ManualEdit</code></td></tr>
-<tr class="new"><td>Capacidade do servidor esgotada</td><td>Círculo vazado verde-azulado cortado, na linha do servidor: a capacidade do PS/DS/SS chegou a 0 (B2.1, D65)</td><td>Ocorrência <code>BudgetExhausted</code></td></tr>
-<tr class="new"><td>Reposição de capacidade (SS)</td><td>Círculo cheio verde-azulado com "+", na linha do Sporadic Server: início do intervalo ativo + T<sub>s</sub> (B2.1, D45, D65)</td><td>Ocorrência <code>BudgetReplenished</code></td></tr>
-<tr class="new"><td>Legenda</td><td>Todos os elementos acima, com as duas entradas novas do B4 ("Servidor executando" e "Aperiódica/esporádica executando") sempre presentes (RG3, B4)</td><td>Fixa no <code>GanttRenderer</code> (<code>paintLegend</code>)</td></tr>
+<tr><td>Capacidade do servidor esgotada</td><td>Círculo vazado verde-azulado cortado, na linha do servidor: a capacidade do PS/DS/SS chegou a 0 (B2.1, D65)</td><td>Ocorrência <code>BudgetExhausted</code></td></tr>
+<tr><td>Reposição de capacidade (SS)</td><td>Círculo cheio verde-azulado com "+", na linha do Sporadic Server: início do intervalo ativo + T<sub>s</sub> (B2.1, D45, D65)</td><td>Ocorrência <code>BudgetReplenished</code></td></tr>
+<tr><td>Legenda</td><td>Todos os elementos acima, com as duas entradas novas do B4 ("Servidor executando" e "Aperiódica/esporádica executando") sempre presentes (RG3, B4)</td><td>Fixa no <code>GanttRenderer</code> (<code>paintLegend</code>)</td></tr>
 </table>
 <p>Passar o mouse sobre uma célula mostra uma dica com tarefa, CPU, instante, estado, ocorrência atual, o servidor que atende a aperiódica e as ocorrências daquele instante.</p>
-<p><b>Na Figura 1:</b> as linhas das aperiódicas A1 e A2 e da esporádica E1 têm a borda tracejada; as linhas do SS01 e do PS01 têm a hachura. O SS01 executa de 2 a 4 (atende E1 e depois A1), esgota a capacidade em 4 (círculo cortado) e a repõe em 12 (círculo com "+"), quando volta a atender A1. A A1, com prazo absoluto 13, perde o prazo nesse instante (X vermelho) e termina em 14.</p>
+<p><b>Na Figura 1:</b> as linhas das aperiódicas A1 e A2 e da esporádica E1 têm a borda tracejada; as linhas do SS01 e do PS01 têm a hachura. O SS01 executa de 2 a 4 (atende E1 e depois A1), esgota a capacidade em 4 (círculo cortado) e a repõe em 12 (círculo com "+"), quando volta a atender A1. O SS01 tem seta de chegada só em 0 (ingresso); o PS01 tem uma em cada ativação (0 e 10), quando a capacidade volta. A A1, com prazo absoluto 13, perde o prazo nesse instante (X vermelho) e termina em 14.</p>
 
 <h3>E1.6 — Estado do sistema</h3>
 <table>
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
 <tr><td>E1.6a Cabeçalho</td><td>Relógio global, algoritmo, quantum (não usado por RM/EDF) e semente do sorteio</td><td><code>SystemSnapshot::tick</code>, <code>algorithm</code>, <code>quantum</code>, <code>seed</code></td></tr>
-<tr class="new"><td>E1.6b Processadores</td><td>Para cada CPU: tarefa em execução ou "desligada"; <b>no B</b>, quando é uma aperiódica, também o servidor que a atende ("executando A1 (servidor SS01)"). Ticks ocupada e desligada (com %) e os intervalos em que ficou desligada (A1.2)</td><td><code>SystemSnapshot::cpus</code>, <code>Task::servedBy</code> e <code>history[0 .. cursor]</code></td></tr>
-<tr class="new"><td>E1.6c Filas</td><td>Fila de prontos global em ordem; <b>no B, a fila de aperiódicas/esporádicas em ordem</b> (a fila compartilhada pelos servidores, B2.2); executando, dormentes, suspensas, ainda não chegaram, terminadas e ignoradas (não simuladas, por exemplo recusadas pelo teste de escalonabilidade)</td><td><code>SystemSnapshot::readyQueue</code>, <code>SystemSnapshot::aperiodicQueue</code> e <code>Task::state</code></td></tr>
-<tr class="new"><td>E1.6d Utilização</td><td>U do sistema, quantas tarefas entram em U e o teto do teste de escalonabilidade para o algoritmo e o nº de CPUs atuais (B3). O BS, as aperiódicas e as esporádicas atendidas por servidor não entram em U. São as mesmas contas que aceitam e recusam tarefas</td><td><code>systemUtilization</code> e <code>utilizationCeiling</code> (<code>Scheduler.h</code>)</td></tr>
+<tr><td>E1.6b Processadores</td><td>Para cada CPU: tarefa em execução ou "desligada"; <b>no B</b>, quando é uma aperiódica, também o servidor que a atende ("executando A1 (servidor SS01)"). Ticks ocupada e desligada (com %) e os intervalos em que ficou desligada (A1.2)</td><td><code>SystemSnapshot::cpus</code>, <code>Task::servedBy</code> e <code>history[0 .. cursor]</code></td></tr>
+<tr><td>E1.6c Filas</td><td>Fila de prontos global em ordem; <b>no B, a fila de aperiódicas/esporádicas em ordem</b> (a fila compartilhada pelos servidores, B2.2) e as <b>presas a um servidor</b>: retiradas da fila por um servidor que agora está sem capacidade ou sem CPU, por exemplo "A2 (PS01 sem capacidade)" (B2.2, D69); executando, dormentes, suspensas, ainda não chegaram, terminadas e ignoradas (não simuladas, por exemplo recusadas pelo teste de escalonabilidade)</td><td><code>SystemSnapshot::readyQueue</code>, <code>SystemSnapshot::aperiodicQueue</code>, <code>Task::state</code>, <code>Task::servedBy</code> e <code>serverBudget</code> do servidor</td></tr>
+<tr><td>E1.6d Utilização</td><td>U do sistema, quantas tarefas entram em U e o teto do teste de escalonabilidade para o algoritmo e o nº de CPUs atuais (B3). O BS, as aperiódicas e as esporádicas atendidas por servidor não entram em U. No RM com Deferrable Server, o DS sai de U e entra no teto, pela eq. [19] do capítulo (D68). São as mesmas contas que aceitam e recusam tarefas</td><td><code>systemUtilization</code>, <code>Utilization::load</code> e <code>Utilization::ceiling</code> (<code>Scheduler.h</code>)</td></tr>
 </table>
 
 <h3>E1.7 — Tabela de TCBs</h3>
 <p>Cada linha é um TCB (A1.3), em ordem natural de ID. A célula <b>Cor</b> é pintada com a cor da tarefa. Uma tarefa não simulada (por exemplo, recusada pelo teste de escalonabilidade, como a T3 do exemplo) aparece em cinza, com o motivo em Observação.</p>
 <table>
 <tr><th>Coluna</th><th>Origem da informação</th></tr>
-<tr class="new"><td>ID, Cor, Ingresso, Duração, Período, Prazo, Eventos</td><td>Campos do arquivo de configuração guardados na <code>Task</code>. <b>No B</b>, o Período mostra o tipo: 0 = aperiódica (B1.2) e negativo = esporádica, cujo valor absoluto é o intervalo mínimo (B1.3); na esporádica, Eventos são os instantes das ocorrências</td></tr>
+<tr><td>ID, Cor, Ingresso, Duração, Período, Prazo, Eventos</td><td>Campos do arquivo de configuração guardados na <code>Task</code>. <b>No B</b>, o Período mostra o tipo: 0 = aperiódica (B1.2) e negativo = esporádica, cujo valor absoluto é o intervalo mínimo (B1.3); na esporádica, Eventos são os instantes das ocorrências</td></tr>
 <tr><td>Estado, CPU</td><td><code>Task::state</code> e <code>Task::cpu</code></td></tr>
-<tr class="new"><td>Restante, Prazo absoluto</td><td>Ocorrência atual: <code>jobs.front().remaining</code> e <code>absDeadline</code> (marcado "perdido" se <code>missed</code>; "sem prazo" na aperiódica sem prazo). <b>No servidor</b>, Restante mostra a capacidade: "capacidade c de C" no PS/DS/SS (<code>serverBudget</code>) e "sem capacidade (BS)"</td></tr>
+<tr><td>Restante, Prazo absoluto</td><td>Ocorrência atual: <code>jobs.front().remaining</code> e <code>absDeadline</code> (marcado "perdido" se <code>missed</code>; "sem prazo" na aperiódica sem prazo). <b>No servidor</b>, Restante mostra a capacidade: "capacidade c de C" no PS/DS/SS (<code>serverBudget</code>) e "sem capacidade (BS)"</td></tr>
 <tr><td>Ativações (lib./concl.), Próx. ativação</td><td><code>Task::released</code>, <code>completed</code> e <code>nextRelease</code></td></tr>
 <tr><td>Perdas de prazo, Preempções, Migrações</td><td>Contadores <code>deadlineMisses</code>, <code>preemptions</code>, <code>migrations</code></td></tr>
 <tr><td>Executou, Esperou, 1º início, Término</td><td>Estatísticas <code>runTicks</code>, <code>waitTicks</code>, <code>firstStart</code>, <code>finishTime</code></td></tr>
-<tr class="new"><td>Observação</td><td>Motivo de a tarefa estar ignorada ou suspensa (<code>ignoredReason</code>, <code>blockReason</code>); <b>no B</b>, "atendida pelo servidor X" na aperiódica que um servidor retirou da fila (<code>servedBy</code>, B2.2)</td></tr>
+<tr><td>Observação</td><td>Motivo de a tarefa estar ignorada ou suspensa (<code>ignoredReason</code>, <code>blockReason</code>); <b>no B</b>, "atendida pelo servidor X" na aperiódica que um servidor retirou da fila (<code>servedBy</code>, B2.2)</td></tr>
 </table>
 
 <!-- ===================================================================== -->
 <h2>Tela 2 — Resultado do carregamento</h2>
-<p>A Tela 2 aparece ao abrir um arquivo de configuração que tenha erros ou avisos (A3.3.6). Com <b>erro</b>, nada é carregado; com <b>aviso</b>, o arquivo é carregado e o usuário é informado. Sem erros nem avisos, a tela não aparece e o carregamento vai só para o registro (E1.10). No B, uma tarefa recusada pelo teste de escalonabilidade <b>não</b> é erro do arquivo: o arquivo carrega, a tarefa fica fora da simulação e o motivo aparece como aviso (B3, A3.3.7).</p>
+<p>A Tela 2 aparece ao abrir um arquivo de configuração que tenha erros ou avisos (A3.3.6). Com <b>erro</b>, nada é carregado; com <b>aviso</b>, o arquivo é carregado e o usuário é informado. Sem erros nem avisos, a tela não aparece e o carregamento vai só para o registro (E1.10). No B, uma tarefa recusada pelo teste de escalonabilidade <b>não</b> é erro do arquivo: o arquivo carrega, a tarefa fica fora da simulação e o motivo aparece como aviso (B3, A3.3.7). O mesmo vale para a esporádica que viola o intervalo mínimo entre ocorrências (B1.3, D70).</p>
 <figure><img src="tela2.png" class="small" alt="Tela 2"><figcaption>Figura 2 — Carregamento do exemplo_b.txt: avisos dos dois servidores, a recusa da T3 pelo teste de escalonabilidade (com U antes, U com a tarefa e o teto) e o aviso da fila de aperiódicas.</figcaption></figure>
 <table>
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
 <tr><td>Título</td><td>"Arquivo carregado" ou "Erro no arquivo de configuração"</td><td><code>ParseResult::ok()</code></td></tr>
 <tr><td>E2.1 Resumo</td><td>Nome do arquivo e quantidade de avisos, ou de erros com "Nada foi carregado"</td><td>Caminho escolhido no <code>QFileDialog</code> e <code>ParseResult::ok()</code></td></tr>
-<tr class="new"><td>E2.2 Erros e avisos</td><td>Uma mensagem por linha com a linha do arquivo, o campo, o valor e o motivo (A3.3.6). <b>No B:</b> servidor reconhecido pelo prefixo do ID, com o tipo, a capacidade e o período (B2); recusa do teste de escalonabilidade com a parcela da tarefa, U antes, U com a tarefa e o teto (B3); violação do intervalo mínimo da esporádica, com os dois instantes (B1.3)</td><td><code>ParseResult::errors</code> e <code>ParseResult::warnings</code>, gerados por <code>parseConfig</code> e pelo teste <code>admitTask</code></td></tr>
-<tr class="new"><td>E2.3 Tarefas lidas</td><td>Algoritmo, quantum e nº de CPUs; tabela com ID, Cor, Ingresso, Duração, Período, Prazo e Situação: "simulada (periódica)", "simulada (aperiódica)", "simulada (esporádica, n ocorrência(s))" ou "ignorada" com o motivo</td><td><code>Config</code> devolvida pelo parser, com os valores padrão aplicados (A3.2); tipo em <code>Task::kind</code> e <code>sporadicOffsets</code></td></tr>
+<tr><td>E2.2 Erros e avisos</td><td>Uma mensagem por linha com a linha do arquivo, o campo, o valor e o motivo (A3.3.6). <b>No B:</b> servidor reconhecido pelo prefixo do ID, com o tipo, a capacidade e o período (B2); recusa do teste de escalonabilidade com a parcela da tarefa, U antes, U com a tarefa e o teto (B3); violação do intervalo mínimo da esporádica, com os dois instantes: a esporádica fica carregada, mas fora da simulação, e as demais tarefas seguem (B1.3, D70)</td><td><code>ParseResult::errors</code> e <code>ParseResult::warnings</code>, gerados por <code>parseConfig</code> e pelo teste <code>admitTask</code></td></tr>
+<tr><td>E2.3 Tarefas lidas</td><td>Algoritmo, quantum e nº de CPUs; tabela com ID, Cor, Ingresso, Duração, Período, Prazo e Situação: "simulada (periódica)", "simulada (aperiódica)", "simulada (esporádica, n ocorrência(s))" ou "ignorada" com o motivo</td><td><code>Config</code> devolvida pelo parser, com os valores padrão aplicados (A3.2); tipo em <code>Task::kind</code> e <code>sporadicOffsets</code></td></tr>
 </table>
 
 <!-- ===================================================================== -->
@@ -129,9 +128,9 @@
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
 <tr><td>E3.1 Cabeçalho</td><td>Tarefa editada e o instante a partir do qual as alterações valem</td><td><code>Task::id</code> e <code>Simulator::current().tick</code></td></tr>
 <tr><td>E3.2 Ingresso</td><td>Instante de criação; só pode mudar antes de a tarefa chegar</td><td><code>Task::arrival</code></td></tr>
-<tr class="new"><td>E3.3 Duração</td><td>Vale para as próximas ocorrências. <b>No servidor</b>, a duração é a capacidade C</td><td><code>Task::duration</code></td></tr>
-<tr class="new"><td>E3.4 Período</td><td>Próxima ativação = última + novo período. <b>Na aperiódica/esporádica fica desabilitado</b>: 0 ou negativo define o tipo da tarefa e não pode mudar (D36)</td><td><code>Task::period</code> e <code>Task::kind</code></td></tr>
-<tr class="new"><td>E3.5 Prazo</td><td>Recalcula o prazo absoluto das ocorrências pendentes. 0 = sem prazo, aceito só na aperiódica (D32)</td><td><code>Task::deadline</code></td></tr>
+<tr><td>E3.3 Duração</td><td>Vale para as próximas ocorrências. <b>No servidor</b>, a duração é a capacidade C</td><td><code>Task::duration</code></td></tr>
+<tr><td>E3.4 Período</td><td>Próxima ativação = última + novo período. <b>Na aperiódica/esporádica fica desabilitado</b>: 0 ou negativo define o tipo da tarefa e não pode mudar (D36)</td><td><code>Task::period</code> e <code>Task::kind</code></td></tr>
+<tr><td>E3.5 Prazo</td><td>Recalcula o prazo absoluto das ocorrências pendentes. 0 = sem prazo, aceito só na aperiódica (D32)</td><td><code>Task::deadline</code></td></tr>
 <tr><td>E3.6 Cor (RRGGBB)</td><td>Cor da tarefa, digitada ou escolhida no botão Escolher…; recusada se repetida, quase preta ou quase branca (A2.1)</td><td><code>Task::color</code></td></tr>
 <tr><td>E3.7 Tempo restante</td><td>Restante da ocorrência atual; só fica editável se houver ocorrência pendente</td><td><code>jobs.front().remaining</code></td></tr>
 <tr><td>Nota</td><td>Explica que "Executando" é decidido pelo escalonador e que, para tirar a tarefa da CPU, deve-se usar Suspender</td><td>Texto fixo</td></tr>
@@ -143,13 +142,13 @@
 <figure><img src="tela4.png" class="small" alt="Tela 4"><figcaption>Figura 4 — Criação da esporádica E2: período −5 (intervalo mínimo 5), ocorrências em 0, 5 e 12 relativas ao ingresso 20.</figcaption></figure>
 <table>
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
-<tr class="new"><td>E4.1 ID</td><td>Identificador; precisa ser único, sem diferenciar maiúsculas. Um ID BSxx, PSxx, DSxx ou SSxx cria um servidor (B2)</td><td>Digitado pelo usuário</td></tr>
+<tr><td>E4.1 ID</td><td>Identificador; precisa ser único, sem diferenciar maiúsculas. Um ID BSxx, PSxx, DSxx ou SSxx cria um servidor (B2)</td><td>Digitado pelo usuário</td></tr>
 <tr><td>E4.2 Cor (RRGGBB)</td><td>Cor da tarefa; vazio = cor automática</td><td>Digitada ou escolhida no seletor</td></tr>
 <tr><td>E4.3 Ingresso</td><td>Padrão: instante atual; não pode ficar no passado</td><td><code>Simulator::current().tick</code></td></tr>
 <tr><td>E4.4 Duração</td><td>Tempo de execução de cada ocorrência (capacidade, no servidor)</td><td>Valor padrão sugerido (A3.2)</td></tr>
-<tr class="new"><td>E4.5 Período</td><td>&gt; 0 = periódica; 0 = aperiódica (B1.2); negativo = esporádica, com |período| = intervalo mínimo entre ocorrências (B1.3)</td><td>Valor padrão sugerido (A3.2)</td></tr>
-<tr class="new"><td>E4.6 Prazo</td><td>0 = igual ao período; na esporádica, igual a |período|; na aperiódica, 0 = sem prazo</td><td>Valor padrão sugerido (A3.2)</td></tr>
-<tr class="new"><td>E4.7 Lista de eventos</td><td>Na esporádica, os instantes das ocorrências relativos ao ingresso (<code>instante01,instante02,...</code>); o intervalo mínimo é verificado e a violação é recusada com o motivo (B1.3)</td><td>Digitada pelo usuário; guardada em <code>Task::rawEvents</code> e <code>sporadicOffsets</code></td></tr>
+<tr><td>E4.5 Período</td><td>&gt; 0 = periódica; 0 = aperiódica (B1.2); negativo = esporádica, com |período| = intervalo mínimo entre ocorrências (B1.3)</td><td>Valor padrão sugerido (A3.2)</td></tr>
+<tr><td>E4.6 Prazo</td><td>0 = igual ao período; na esporádica, igual a |período|; na aperiódica, 0 = sem prazo</td><td>Valor padrão sugerido (A3.2)</td></tr>
+<tr><td>E4.7 Lista de eventos</td><td>Na esporádica, os instantes das ocorrências relativos ao ingresso (<code>instante01,instante02,...</code>); o intervalo mínimo é verificado e a tarefa que o viola não é criada, com o motivo (B1.3)</td><td>Digitada pelo usuário; guardada em <code>Task::rawEvents</code> e <code>sporadicOffsets</code></td></tr>
 </table>
 
 <!-- ===================================================================== -->
@@ -174,7 +173,7 @@
 <table>
 <tr><th>Elemento</th><th>O que mostra</th><th>Origem da informação</th></tr>
 <tr><td>Título</td><td>"Simulação concluída no instante N", algoritmo, nº de CPUs e semente</td><td>Último snapshot: <code>tick</code>, <code>algorithm</code>, <code>cpus.size()</code>, <code>seed</code></td></tr>
-<tr class="new"><td>E6.1 Resumo por tarefa</td><td>Tabela com Ocorrências (concluídas), Perdas de prazo, Preempções, Migrações, Executou e Esperou, e o total de perdas de prazo. <b>No B</b>, os servidores aparecem com 0 ocorrências (eles não têm ocorrências próprias: executam as das aperiódicas), e Executou é o tempo em que atenderam aperiódicas</td><td>Contadores de cada <code>Task</code> no último snapshot</td></tr>
+<tr><td>E6.1 Resumo por tarefa</td><td>Tabela com Ocorrências (concluídas), Perdas de prazo, Preempções, Migrações, Executou e Esperou, e o total de perdas de prazo. <b>No B</b>, os servidores aparecem com 0 ocorrências (eles não têm ocorrências próprias: executam as das aperiódicas), e Executou é o tempo em que atenderam aperiódicas</td><td>Contadores de cada <code>Task</code> no último snapshot</td></tr>
 <tr><td>E6.1 Tempo das CPUs</td><td>Para cada CPU: ticks ocupada, ticks desligada e % do tempo desligada (A1.2)</td><td><code>CPU::ticksBusy</code> e <code>CPU::ticksOff</code> no último snapshot</td></tr>
 <tr><td>E6.2 Imagens geradas</td><td>Caminhos do PNG e do SVG exportados</td><td>Caminhos gravados por <code>GanttRenderer::exportPng</code> e <code>exportSvg</code></td></tr>
 <tr><td>E6.3 Abrir pasta</td><td>Botão que abre a pasta das imagens no explorador de arquivos</td><td>Pasta das imagens (E5.6)</td></tr>
@@ -213,13 +212,13 @@ T3;808000;0;9;10;10</pre>
 <tr><td>T1;E6194B;0;2;8;8</td><td>Periódica T1, vermelha: chega em 0, duração 2, período 8, prazo 8. Parcela em U: 2/8 = 0,25</td></tr>
 <tr><td>T2;3CB44B;0;3;12;12</td><td>Periódica T2, verde: chega em 0, duração 3, período 12, prazo 12. Parcela: 3/12 = 0,25</td></tr>
 <tr><td>PS01;4363D8;0;2;10;10</td><td>Polling Server (prefixo PS, B2), azul: capacidade 2 (campo duracao), período 10. A capacidade volta a 2 em cada ativação; em qualquer instante sem aperiódica pendente, a sobra é perdida até a próxima ativação. Parcela: 2/10 = 0,20</td></tr>
-<tr><td>SS01;F58231;0;2;10;10</td><td>Sporadic Server (prefixo SS, B2), laranja: capacidade 2, período 10. Atende aperiódicas a qualquer momento enquanto houver capacidade, e a capacidade gasta volta T<sub>s</sub> = 10 depois do início do intervalo em que foi usada. Parcela: 2/10 = 0,20</td></tr>
+<tr><td>SS01;F58231;0;2;10;10</td><td>Sporadic Server (prefixo SS, B2), laranja: capacidade 2, período 10. Atende aperiódicas a qualquer momento enquanto houver capacidade, e a capacidade gasta volta T<sub>s</sub> = 10 depois do início do intervalo ativo em que foi usada (o SS fica ativo enquanto executa ou enquanto as CPUs estão ocupadas por tarefas de prioridade maior ou igual à dele; com 1 CPU é a regra do capítulo, D66). Parcela: 2/10 = 0,20</td></tr>
 <tr><td>A1;911EB4;3;3;0;10</td><td>Aperiódica A1 (período 0, B1.2), roxa: chega em 3, duração 3, prazo 10 (prazo absoluto 13)</td></tr>
 <tr><td>A2;42D4F4;7;2;0;8</td><td>Aperiódica A2, ciano: chega em 7, duração 2, prazo 8 (prazo absoluto 15)</td></tr>
 <tr><td>E1;F032E6;2;1;-6;6;0,6,15</td><td>Esporádica E1 (período negativo, B1.3), rosa: criada em 2, duração 1, intervalo mínimo 6, prazo 6. As ocorrências 0, 6 e 15 são relativas ao ingresso, ou seja, ficam prontas em 2, 8 e 17. Os intervalos entre elas (6 e 9) respeitam o mínimo de 6</td></tr>
 <tr><td>T3;808000;0;9;10;10</td><td>Periódica T3, oliva: duração 9, período 10. <b>Recusada pelo teste de escalonabilidade (B3):</b> U antes = 0,25 + 0,25 + 0,20 + 0,20 = 0,90; com T3, U = 1,80 &gt; teto RM = m·n(2<sup>1/n</sup> − 1) = 2·5·(2<sup>1/5</sup> − 1) = 1,4870. O arquivo carrega mesmo assim, e T3 fica fora da simulação, com o motivo na Tela 2</td></tr>
 </table>
-<p><b>O que este exemplo mostra:</b> os dois servidores com políticas diferentes atendendo a mesma fila de aperiódicas, com retirada exclusiva (B2.2): o SS01 atende E1 e A1 a partir de 2, esgota a capacidade em 4 e a repõe em 12; o PS01 só tem capacidade a partir das suas ativações (10 e 20) e atende duas aperiódicas ao mesmo tempo, uma em cada CPU. As aperiódicas A1 e A2 perdem o prazo por esperarem a capacidade dos servidores, enquanto as periódicas T1 e T2 não perdem nenhum prazo, porque as aperiódicas só executam dentro da capacidade dos servidores (B1.1). O exemplo também mostra a recusa do teste de escalonabilidade (B3), o novo estilo do Gantt e a legenda do B4. A simulação termina no instante 111.</p>
+<p><b>O que este exemplo mostra:</b> os dois servidores com políticas diferentes atendendo a mesma fila de aperiódicas, com retirada exclusiva (B2.2): o SS01 atende E1 e A1 a partir de 2, esgota a capacidade em 4 e a repõe em 12 (e de novo em 22, pelo intervalo de 12 a 14); o PS01 só tem capacidade a partir das suas ativações (10 e 20) e atende duas aperiódicas ao mesmo tempo, uma em cada CPU. As aperiódicas A1 e A2 perdem o prazo por esperarem a capacidade dos servidores, enquanto as periódicas T1 e T2 não perdem nenhum prazo, porque as aperiódicas só executam dentro da capacidade dos servidores (B1.1). O exemplo também mostra a recusa do teste de escalonabilidade (B3), o novo estilo do Gantt e a legenda do B4. A simulação termina no instante 111.</p>
 
 </body>
 </html>
