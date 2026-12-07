@@ -15,7 +15,7 @@
 // Requisitos: A1.2, A1.3, A2.1, A2.2, A3.3.5, A4.3, A4.4, B1.1, B1.2, B1.3,
 // B2, B2.1, B2.2, B4.
 // Decisões: D1, D2, D3, D5, D6, D7, D12, D14, D21, D24, D31–D37, D39–D47,
-// D59–D61, D63, D65.
+// D59–D61, D63, D65, D66.
 // =============================================================================
 #pragma once
 
@@ -60,9 +60,8 @@ enum class TaskState {
 // sinal do período: > 0 periódica, 0 aperiódica [B1.2], < 0 esporádica
 // [B1.3]. Um servidor continua com kind = Periodic, porque o B2 o define como
 // tarefa periódica (e a resposta do professor manda tratá-lo como tal, R4);
-// o que o distingue é ServerType, lido do id (D37, D39). O valor
-// TaskKind::Server ficou do planejamento e não é usado.
-enum class TaskKind   { Periodic, Aperiodic, Sporadic, Server };
+// o que o distingue é ServerType, lido do id (D37, D39).
+enum class TaskKind   { Periodic, Aperiodic, Sporadic };
 enum class ServerType { None, BS, PS, DS, SS };
 
 // Reposição de capacidade agendada de um Sporadic Server (D45, R9): no
@@ -107,13 +106,13 @@ struct Task {
     // só interpretar os instantes da esporádica (D30, D31).
     std::string rawEvents;         // lista_eventos sem interpretação
     // Instantes de liberação da esporádica [B1.3], relativos ao ingresso, em
-    // ordem crescente e já validados pelo parser (intervalo mínimo, D31).
+    // ordem crescente e já validados pelo parser (intervalo mínimo, D31, D70).
     // Vetor sem limite de tamanho, porque pode haver inúmeros eventos [A3.3.5].
     // Vazio nas periódicas e aperiódicas.
     std::vector<Tick> sporadicOffsets;
     TaskKind kind = TaskKind::Periodic;     // definido pelo sinal do período
     ServerType server = ServerType::None;   // pelo prefixo do id (D37); política na Etapa B2 (D39–D47)
-    bool ignored = false;          // carregada mas não simulada (esporádica sem instantes, D31)
+    bool ignored = false;          // carregada mas não simulada (esporádica sem instantes ou que viola o mínimo, recusada pelo B3; D31, D49, D70)
     std::string ignoredReason;     // motivo mostrado ao usuário
 
     // Estado dinâmico
@@ -145,8 +144,10 @@ struct Task {
     // se ele perder a CPU ou a capacidade (B2.2, R5). Com cpus[c].taskIndex,
     // diz ao Gantt "o servidor X executa a aperiódica Y na CPU c".
     int servedBy = -1;
-    // Só no Sporadic Server (R9, D45): início do intervalo ativo aberto (-1 =
-    // nenhum), capacidade consumida nele e reposições já agendadas.
+    // Só no Sporadic Server (R9, D45, D66): início do intervalo ativo aberto
+    // (-1 = nenhum), capacidade consumida nele e reposições já agendadas. O
+    // intervalo segue o capítulo: o SS está ativo quando ele executa ou
+    // quando todas as CPUs estão com tarefas de prioridade >= à dele.
     Tick ssIntervalStart = -1;
     Tick ssConsumed = 0;
     std::vector<Replenishment> ssReplenishments;
