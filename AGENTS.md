@@ -6,7 +6,7 @@ Simulador de escalonamento de tempo real (RM/EDF) com N CPUs, Gantt gráfico, pa
 
 ## Leia nesta ordem antes de qualquer tarefa
 1. `docs/enunciado.md` — o que o professor exige (enunciado v0.7 transcrito, regras de entrega/defesa, respostas às dúvidas, perguntas em aberto). **Vence qualquer outro documento.**
-2. `docs/design.md` — decisões fechadas (D1–D30), arquitetura, `Model.h`, semântica do motor, parser, edição, Gantt, telas, defesa.
+2. `docs/design.md` — decisões fechadas (D1–D72; D31–D72 são do Projeto B), arquitetura, `Model.h`, semântica do motor, parser, edição, Gantt, telas, defesa.
 3. `docs/planejamento.md` — fases executáveis (0 a 9) e roteiro do B. Execute **uma fase por vez**.
 4. `docs/testes.md` — cenários dourados calculados à mão, casos do parser, invariantes: define "pronto".
 5. `docs/checklist-A.md` e `docs/checklist-B.md` — rastreabilidade por requisito; marcar `[x]` só se **implementado e testado**.

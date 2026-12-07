@@ -209,7 +209,7 @@ A janela tem que abrir mesmo sem o Qt no PATH. O teste definitivo, numa máquina
 | `tests.cpp` | Todos os testes automáticos |
 | `exemplo_rm.txt`, `exemplo_edf.txt` | Configurações de demonstração |
 
-Para entender o **porquê** de cada decisão (o que o professor vai perguntar na defesa): `docs/design.md`, decisões D1–D30 e §15 "Defesa: perguntas prováveis".
+Para entender o **porquê** de cada decisão (o que o professor vai perguntar na defesa): `docs/design.md`, decisões D1–D72 (D31–D72 são do B) e §15 "Defesa: perguntas prováveis".
 
 ---
 

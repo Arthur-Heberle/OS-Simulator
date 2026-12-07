@@ -172,7 +172,7 @@ Gerador com semente fixa (reproduzível): 10 000 sistemas com 1–12 tarefas, `p
 
 Regra: sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta do professor no canal da turma, 26/11/2026); com servidor (id `BSxx/PSxx/DSxx/SSxx`), esperam na fila de aperiódicas (D34, D35). Implementado em `tests.cpp` (`testParserSporadic`, `testAperiodicEngine`, `testAperiodicEdits`, `testAperiodicFuzz`).
 
-**Parser:** aperiódica sem prazo (prazo 0, sem aviso de prazo); esporádica `10;1;-5;;0,5,12` ⇒ instantes `{0,5,12}`, prazo 5, primeira ativação em 10 (e `;;5` ⇒ 15); espaços e vírgula final tolerados; diferença igual ao mínimo é válida; `0,4,10` com `-5` ⇒ erro citando "0 e 4", "4 tick(s)", "|periodo| = 5" (duas violações ⇒ dois erros); `9,0,4` com `-3` ⇒ ordenado com aviso; `x`, `-1` e `0;5` ⇒ erro de instante; lista vazia ⇒ ignorada com aviso; ida e volta preserva período negativo e instantes; aviso "concorrem" sem servidor e "fila de aperiódicas" com servidor; `serverTypeFromId`.
+**Parser:** aperiódica sem prazo (prazo 0, sem aviso de prazo); esporádica `10;1;-5;;0,5,12` ⇒ instantes `{0,5,12}`, prazo 5, primeira ativação em 10 (e `;;5` ⇒ 15); espaços e vírgula final tolerados; diferença igual ao mínimo é válida; `0,4,10` com `-5` ⇒ **aviso** citando "0 e 4", "4 tick(s)", "|periodo| = 5", o arquivo carrega e só a esporádica fica `ignored`, com o motivo (duas violações ⇒ dois avisos; instante repetido também viola; revisto na revisão final, D70); `9,0,4` com `-3` ⇒ ordenado com aviso; `x`, `-1` e `0;5` ⇒ erro de instante; lista vazia ⇒ ignorada com aviso; ida e volta preserva período negativo e instantes; aviso "concorrem" sem servidor e "fila de aperiódicas" com servidor; `serverTypeFromId`.
 
 **Cenários (calculados à mão; notação de §2):**
 | Cód. | Configuração | Esperado |
@@ -183,7 +183,7 @@ Regra: sem servidor, aperiódicas/esporádicas concorrem direto com as periódic
 | B1-4 | `EDF;2;1` · `S;;10;1;-5;;0,5,12` | `Arrival` em 10, 15, 22; `Termination` em 11, 16, 23; `Dormant` em 12; prazo absoluto 20 na 2ª; fim em 23 |
 | B1-5 (revisto no B2) | `RM;2;1` · `BS01;;0;1;4;4` · `A;;1;2;0` · `E;;2;1;-3;5;0,3` | o BS01 executa as duas na CPU livre: `0:- 1:A 2:E 3:A 4:- 5:E`; em 2, E (prazo absoluto 7) passa à frente de A (sem prazo), que é preemptada e continua presa ao BS01 (`servedBy`); `Dispatch` de E com nota "servidor BS01"; `Termination` de E em 3 e 6, de A em 4; BS01 termina em 6 (Q-B9); fim em 6. *Antes do B2:* A e E não executavam e a simulação parava em 37 por `stalled`. |
 | B1-6 | `EDF;2;2` · `1;;0;2;4;4` · `A;;0;3;0` · `B;;1;1;0` | CPU1 `1 1 B - 1`, CPU2 `A A A - -`; B na `readyQueue` em 1 |
-| Edição (revisto no B3) | G1 + `AddTask` S (`5;1;-6;2;0,9`) no instante 3 | grade 3..15 `- 1 S 2 2 1 - - - 1 2 S 2`; S preempta T2 em 14; `Termination` de S em 6 e 15; `ActivateNow` e `SetPeriod` recusados; `SetArrival` desloca a 1ª ativação; `AddTask` com `0,1` recusado ("intervalo mínimo"). *Até o B2* S era `5;1;-2;;0,2` (grade 3..9 `- 1 S 2 S 1 2`); no B3 ela é recusada pelo teste (U = 1,0833 > 0,7798, D50), e isso também é conferido |
+| Edição (revisto no B3 e na revisão final) | G1 + `AddTask` S (`5;1;-6;2;0,9`) no instante 3 | grade 3..15 `- 1 S 2 2 1 - - - 1 2 2 S`: no RM a esporádica tem a prioridade de \|periodo\| = 6 (D67), a mesma de T2, então em 14 T2 continua (critério 1 do A4.3) e S executa em 15; nenhuma preempção de T2; `Termination` de S em 6 e 16, `TaskFinished` em 16, sem perda de prazo. *Até a revisão* a chave era o prazo 2: grade `… 1 2 S 2`, S preemptava T2 em 14 e terminava em 15; `ActivateNow` e `SetPeriod` recusados; `SetArrival` desloca a 1ª ativação; `AddTask` com `0,1` recusado ("intervalo mínimo"; a tarefa ficaria ignorada, D70). *Até o B2* S era `5;1;-2;;0,2` (grade 3..9 `- 1 S 2 S 1 2`); no B3 ela é recusada pelo teste (U = 1,0833 > 0,7798, D50), e isso também é conferido |
 
 **Invariantes novas** (verificadas em todo histórico): **11.** toda tarefa `Ready` está em exatamente uma fila; a `aperiodicQueue` só tem aperiódicas/esporádicas e só existe com servidor (no B2: menos as presas a um servidor, que não estão em fila global); **12.** com servidor, aperiódica/esporádica nunca está `Running` por conta própria (no B2: só dentro de um servidor vivo e `Running`, que a prendeu). A 6 usa `activationLimit` (10 / 1 / nº de instantes).
 
@@ -241,6 +241,22 @@ Decisões D59–D64. Implementado em `tests.cpp` (`testGanttCells`), sobre a fun
 | TCB montado à mão | aperiódica ou servidor `Suspended` ⇒ `Suspended`; `Terminated` ⇒ `None`; servidor `Ready` ⇒ `Ready` (D61) |
 
 **Conferência visual (PNG e SVG de `sim_gui --exportar`):** servidor executando = hachura "\" na cor dele; aperiódica/esporádica executando = cor sólida com borda tracejada preta e branca e `CPUk`; periódica = cor sólida com contorno fino; pronta = branco; CPU desligada = hachura "/" cinza; no painel de CPUs, "A1 (SS01)" quando o rótulo cabe; a legenda tem as duas entradas novas; as setas de chegada e término aparecem a cada ativação da aperiódica/esporádica (Q5); eixo Y decrescente por id (A2.5).
+
+## 7f. Revisão final do B — correções D66–D72
+
+Implementado em `tests.cpp` (`testReviewFixes`). Cada caso foi calculado à mão pela regra do capítulo e conferido contra um simulador independente escrito na revisão (Python, fora do repositório): 0 divergências em 6 945 sistemas sorteados (periódicas, aperiódicas sem servidor, servidores e só SS), 803 575 instantes.
+
+| Cód. | Configuração | Esperado |
+|---|---|---|
+| R-1 SS pelo capítulo (D66) | `RM;2;1` · A(2, 5) · SS01(C=2, T=10) · C(ingresso 1, dur. 1, aperiódica) | A executa desde 0, então o SS já está ativo em 0 (`ssIntervalStart` = 0); C executa em 2 pelo SS; em 3 a CPU fica livre e o intervalo fecha: reposição `(10,1)`; cap(9) = 1, cap(10) = 2; `BudgetReplenished` só em 10. *Pela regra antiga* ("pedido pendente e capacidade") a reposição saía em 11 |
+| R-2 intervalo único (D66) | `RM;2;1` · A(2, 4) · SS01(2, 10) · C(3, 1) · D(5, 1) | grade `A A - C A A D -`; o intervalo abre em 3 e continua aberto em 5 (A, mais prioritária, ocupa a CPU); uma reposição só, `(13,2)`; cap(12) = 0, cap(13) = 2. *Regra antiga:* +1 em 13 e +1 em 15 |
+| R-3 sorteio (D71) | `RM;1;2` · T1(5, 10) · SS01(4, 20) · A1, A2 (dur. 2, ingresso 0) | nenhum `TieBreakDraw` (o SS está sozinho no grupo dele); em 0 as CPUs executam T1 e A1. G3 (empate real) continua com sorteio |
+| R-4 DS no RM (D68) | T1(3, 10) + DS01(1, 5) | `load("RM")` = 0,3 (o DS sai de U); `ceiling("RM", 1)` = ln(2,2/1,4) = 0,4520; com m = 2, 0,9040; `load("EDF")` = 0,5. T2(2, 10) no RM com 1 CPU: **recusada** ("eq. [19]", "U periódica (sem os DS) com a tarefa = 0,5000 >"); no EDF e no RM com 2 CPUs: aceita. DS01 chegando depois de T1 + T2 (0,5): recusado, com "Deferrable Server: U_DS = C_s/T_s = 1/5 = 0,2000". Com PS01 no lugar do DS, T2 é aceita (PS e SS continuam como periódicas) |
+| R-5 avisos do BS | `BS01;00FF00;0;7;3;` | só o aviso "Background Server"; nenhum aviso de duração maior que o período nem de "Usando o período"; prazo guardado = 3 |
+| R-6 setas (D72) | exemplo do professor (SS) e um PS(2, 10) | `Arrival` do SS só em 0; do PS em 0, 10, 20 |
+| R-7 AddTask (D70) | G1 + `AddTask` de esporádica `-5` sem instantes | recusada com "não seria simulada" |
+
+O `exemplo_b.txt` não muda com as correções: mesma grade, reposições do SS01 em 12 e 22, fim em 111.
 
 ## 8. Qualidade de build
 

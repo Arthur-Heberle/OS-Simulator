@@ -226,13 +226,20 @@ A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`do
 - o intervalo ativo do SS começa quando há pedido pendente e capacidade;
 - o teste de escalonabilidade usa o teto do algoritmo × nº de CPUs (EDF: U ≤ m).
 
+**Q15 — Capacidade de cada servidor, tempo discreto e limite de arquivos (Projeto B)** *(canal da turma, 03/12/2026 e 05/12/2026)*
+Transcrição em `docs/respostas-professor-b.md` §1.1 (regras R13–R17). Em resumo:
+- "a capacidade é por servidor": cada servidor tem uma capacidade global, consumível por aperiódicas em CPUs diferentes, e "o mesmo vale para qualquer servidor" (confirma a Q-B6);
+- relógio discreto: a precisão é escolha da equipe; com 1 tick = 1 u.t., garantir que a execução das aperiódicas não passe da capacidade do servidor (resolve a Q-B7);
+- "Moodle não deixa indicar mais que 20 arquivos";
+- servidor em mais de uma CPU: "Depende do tipo de servidor. BS é de um jeito, SS é de outro".
+
 ---
 
 ## 5. Erros, ambiguidades e perguntas em aberto
 
 | ID | Assunto | Situação | Padrão adotado até resposta (isolar em UM ponto do código) |
 |---|---|---|---|
-| Q-A1 | Zip: regras gerais dizem ZERO; fórum aceitou zip se >20 arquivos | **Aberta** | Entregar ≤ 18 arquivos soltos, sem zip. Pedir confirmação por escrito |
+| Q-A1 | Zip: regras gerais dizem ZERO; fórum aceitou zip se >20 arquivos | **Aberta** (o professor confirmou em 03/12/2026 que o Moodle aceita no máximo 20 arquivos, Q15) | Entregar arquivos soltos, sem zip: 18 no A, 19 no B |
 | Q-A2 | `periodo < 0` no A: "erro do arquivo" (texto do A) vs "esporádica" (texto do B) | **Respondida (Q10)** | **Erro do arquivo** no A (linha, campo, valor, motivo). No B vira esporádica. Exige ajustar D7, `design.md` §8 e P13 |
 | Q-A3 | Desempate (2) "prazo da tarefa": relativo (campo `prazo`) ou absoluto da ocorrência? | **Respondida (Q11)** | Prazo **absoluto** da ocorrência corrente (confirma D14) |
 | Q-A4 | IDs `BSxx/PSxx/DSxx/SSxx` no A | **Respondida (Q12)** | **Tarefa periódica comum** se `periodo > 0` (sem política de servidor); fora dos testes da defesa A. Exige ajustar D7 e P13 |
@@ -246,15 +253,18 @@ A transcrição integral e a leitura da equipe (regras R1–R12) estão em **`do
 | Q-B1 | Mutex, inversão de prioridade, impasse e E/S (objetivos 2 e 3) sem requisito no B | Decidida pela equipe (02/12/2026): não implementar; nenhum requisito do B detalha nem define formato; confirmar com o professor | Não implementar; os campos-gancho do `Model.h` ficam como estão (`design.md` §14) |
 | Q-B2 | Todos os requisitos do A continuam valendo no B? | Aberta | Sim (B é incremental) |
 | Q-B3 | B1.1: "periódicas ou esporádicas" = "aperiódicas ou esporádicas"? | Aberta | Assumir aperiódicas/esporádicas |
-| Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | Prazo relativo no lugar do período; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35) |
+| Q-B4 | Sem servidor, aperiódicas/esporádicas concorrem direto com as periódicas (resposta no canal da turma, 26/11/2026). No **RM**, que prioridade dar a elas, se não têm período? | Aberta | **Esporádica:** o intervalo mínimo \|periodo\| no lugar do período (é o "período" dela no capítulo e no teste do B3, D67). **Aperiódica:** prazo relativo; sem prazo (0) = menor prioridade. Ponto único: `rmKey` em `Scheduler.cpp` (D35, D67) |
 | Q-B5 | Teste de escalonabilidade com m CPUs | **Respondida (Q14)** | Teto do algoritmo × m: EDF U ≤ m; RM U ≤ m·n(2^(1/n) − 1) (R10). Implementado em `utilizationCeiling` (`Scheduler.cpp`, D53) |
-| Q-B6 | Capacidade global consumida em várias CPUs: vale só para o SS (o caso citado) ou também para PS/DS? | **Decidida pela equipe** (02/12/2026) | Vale para PS, DS e SS: o mesmo mecanismo de capacidade global para todos os servidores com capacidade (R7). Justificativa: coerência; o professor descreveu o SS como "uma tarefa" com capacidade global, e PS e DS também são tarefas periódicas com capacidade |
-| Q-B7 | Capacidade fracionária (prof.: "esgota em 2,5 u.t.") com tempo inteiro | Aberta | Num tick, só executam tantas aperiódicas quanto a capacidade restante permite (R8) |
+| Q-B6 | Capacidade global consumida em várias CPUs: vale só para o SS (o caso citado) ou também para PS/DS? | **Respondida (Q15, 03/12/2026)**: "a capacidade é por servidor" e "o mesmo vale para qualquer servidor"; confirma a decisão da equipe de 02/12 | Vale para PS, DS e SS: o mesmo mecanismo de capacidade global para todos os servidores com capacidade (R7). Justificativa: coerência; o professor descreveu o SS como "uma tarefa" com capacidade global, e PS e DS também são tarefas periódicas com capacidade |
+| Q-B7 | Capacidade fracionária (prof.: "esgota em 2,5 u.t.") com tempo inteiro | **Respondida (Q15, 03/12/2026)**: precisão é escolha da equipe; com 1 tick = 1 u.t., garantir que a execução não passe da capacidade | Num tick, só executam tantas aperiódicas quanto a capacidade restante permite (R8, R14) |
 | Q-B8 | "Limite é 100. Todas as instâncias vão estar especificadas no arquivo": a que se refere? | Aberta | Nada muda no código até confirmar (R11) |
 | Q-B9 | Quando um servidor termina? A4.4 manda a periódica parar após 10 ativações, mas parar o servidor aí pode deixar aperiódica sem atendimento | Aberta | Termina com **≥ 10 ativações e nenhuma aperiódica/esporádica pendente ou futura** que ele possa atender; o BS (sem ativações) quando não há mais nada a atender. Ponto único: `serverCanFinish` em `Simulator.cpp` (D47) |
-| Q-B10 | BS com várias CPUs: quantas aperiódicas ele executa ao mesmo tempo? | Aberta | Uma por CPU que sobrou depois das candidatas (R3 + "cada CPU só pode rodar uma tarefa", R7); o BS não tem capacidade (D42) |
+| Q-B10 | BS com várias CPUs: quantas aperiódicas ele executa ao mesmo tempo? | Aberta (05/12/2026: "Depende do tipo de servidor. BS é de um jeito, SS é de outro", sem dizer qual é o do BS; R16) | Uma por CPU que sobrou depois das candidatas (R3 + "cada CPU só pode rodar uma tarefa", R7); o BS não tem capacidade (D42) |
 | Q-B11 | B3 manda avaliar também as **aperiódicas**, mas o capítulo não traz teste de aceitação para elas (remete a [But97]). Como avaliar? | Aberta | A aperiódica passa pelo teste e é **aceita**, sem somar em U: sem servidor tem uma única execução (sem utilização de longo prazo); com servidor é atendida pela capacidade dos servidores, que já foi testada. Ponto único: `Utilization::add` em `Scheduler.cpp` (D51) |
 | Q-B12 | O teste roda só quando uma tarefa entra (carga e `AddTask`) ou também em outras edições (duração, período, nº de CPUs, algoritmo)? | Aberta | Só quando uma tarefa entra: o B3 fala em "antes de qualquer tarefa ser aceita". As outras edições não reavaliam nem retiram tarefas (D56) |
+| Q-B13 | Ordem de escolha das aperiódicas pelo servidor: sempre EDF + FIFO? (perguntada por outro aluno em 06/12/2026, sem resposta) | Aberta | EDF pelo prazo absoluto; sem prazo no fim, em FIFO (D34, R6) |
+| Q-B14 | Dois servidores escolhendo aperiódica no mesmo instante: quem escolhe primeiro? (outro aluno, 06/12/2026, sem resposta) | Aberta | O servidor despachado primeiro na ordem do escalonador; o BS por último (D41) |
+| Q-B15 | A escolha interna do servidor é preemptiva? (outro aluno, 06/12/2026, sem resposta) | Aberta | A ordem dentro do servidor é refeita a cada instante: uma aperiódica que chega com prazo menor passa à frente, mesmo que o servidor já execute outra (conferido na revisão de 06/12/2026: `serverWork` em `Simulator.cpp` junta as presas ao servidor e as livres e ordena todas a cada despacho) |
 | — | Qt standalone (pasta com DLLs) | **Respondida (Q9)** | Opção A (D26) |
 | — | Papel do quantum | **Respondida (Q4)** | Ler/guardar; RM/EDF ignoram |
 
