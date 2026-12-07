@@ -42,7 +42,7 @@
 ### RG6 — Comentários
 - [x] Todo o código-fonte está comentado. *(auditoria final: `git diff entrega-A..main -- simulador/` lido; cabeçalhos da interface completados com os requisitos B)*
 - [x] Os comentários explicam o que cada parte/função/componente faz. *(funções novas do B documentadas no .h ou logo acima da definição)*
-- [x] Os comentários explicam as razões/justificativas de todas as decisões de implementação. *(citam R1–R17, D31–D72 e as perguntas em aberto no ponto único de decisão)*
+- [x] Os comentários explicam as razões/justificativas de todas as decisões de implementação. *(citam R1–R18, D31–D73 e as perguntas em aberto no ponto único de decisão)*
 
 ---
 

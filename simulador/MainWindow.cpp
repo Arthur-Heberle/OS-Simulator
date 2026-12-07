@@ -79,11 +79,13 @@ QString fileErrorText(const QFile& file, bool writing) {
     }
 }
 
-// Lista de IDs de tarefas, em ordem natural (D4).
+// Lista de IDs de tarefas, em ordem natural (D4), já escapada para HTML: o
+// painel de estado é rich text, e o id pode ter qualquer caractere, inclusive
+// '<' e '&' (D73).
 QString idList(const SystemSnapshot& s, std::vector<int> indices) {
     if (indices.empty()) return QStringLiteral("—");
     QStringList ids;
-    for (int i : indices) ids << qs(s.tasks[i].id);
+    for (int i : indices) ids << qs(s.tasks[i].id).toHtmlEscaped();
     return ids.join(QStringLiteral(", "));
 }
 
@@ -921,7 +923,8 @@ void MainWindow::refreshDetail() {
     if (t.state == TaskState::Running) {
         html += QStringLiteral("<br><i>\"Executando\" é decidido pelo escalonador: para tirar a tarefa da CPU, use Suspender.</i>");
     }
-    if (t.ignored) html += QStringLiteral("<br><i>Não simulada: %1</i>").arg(qs(t.ignoredReason));
+    // O motivo cita o id, que pode ter '<' ou '&' (D73).
+    if (t.ignored) html += QStringLiteral("<br><i>Não simulada: %1</i>").arg(qs(t.ignoredReason).toHtmlEscaped());
     detail_->setText(html);
 }
 
@@ -986,9 +989,12 @@ void MainWindow::log(const QString& line) {
     if (log_) log_->appendPlainText(line);
 }
 
-// Mostra um erro ou uma informação sem bloquear a janela [A5].
+// Mostra um erro ou uma informação sem bloquear a janela [A5]. Texto puro: as
+// mensagens citam ids, que podem ter '<' ou '&', e o QMessageBox, no modo
+// automático, trataria "<b>" como HTML (D73).
 void MainWindow::showMessage(bool isError, const QString& title, const QString& text) {
     auto* box = new QMessageBox(isError ? QMessageBox::Warning : QMessageBox::Information, title, text, QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
 }

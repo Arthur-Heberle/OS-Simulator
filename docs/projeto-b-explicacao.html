@@ -540,7 +540,7 @@ table.rs-tab td:nth-child(7) { white-space: normal; min-width: 190px; }
     <li><a href="#arquivos">Mapa de arquivos</a></li>
     <li><a href="#duvidas">Dúvidas em aberto</a></li>
   </ol>
-  <p class="rodape">C++17 + Qt 6. Versão de 06/12/2026, depois da revisão final (decisões D1–D72, 7031 verificações).</p>
+  <p class="rodape">C++17 + Qt 6. Versão de 07/12/2026, depois da revisão final e dos ids livres (decisões D1–D73, 7080 verificações).</p>
 </nav>
 
 <main>
@@ -584,7 +584,7 @@ table.rs-tab td:nth-child(7) { white-space: normal; min-width: 190px; }
     <li><b>Exemplo e revisão (30 min).</b><p>Acompanhe o <code>exemplo_b.txt</code> instante a instante no <code>sim_gui</code> e leia as 10 correções da revisão final. Elas são ótimas para mostrar que você entende os detalhes.</p></li>
     <li><b>Ensaio (30 min).</b><p>Faça o "Roteiro da defesa" (compilar ao vivo, rodar, mostrar) e responda às perguntas em voz alta antes de abrir cada resposta.</p></li>
   </ol>
-  <div class="caixa dica"><b>Onde está o resto</b><p>Decisões com o porquê: <code>docs/design.md</code> (D1–D72). Respostas do professor transcritas: <code>docs/respostas-professor-b.md</code>. Testes calculados à mão: <code>docs/testes.md</code>. Teoria detalhada dos servidores: <code>docs/projeto-b-teoria.md</code>. Telas e cada elemento visual: <code>simulador/telas_projeto_b.pdf</code>.</p></div>
+  <div class="caixa dica"><b>Onde está o resto</b><p>Decisões com o porquê: <code>docs/design.md</code> (D1–D73). Respostas do professor transcritas: <code>docs/respostas-professor-b.md</code>. Testes calculados à mão: <code>docs/testes.md</code>. Teoria detalhada dos servidores: <code>docs/projeto-b-teoria.md</code>. Telas e cada elemento visual: <code>simulador/telas_projeto_b.pdf</code>.</p></div>
 </section>
 
 <!-- ===================== TEORIA ===================== -->
@@ -1007,7 +1007,7 @@ table.rs-tab td:nth-child(7) { white-space: normal; min-width: 190px; }
         <li><code>main.cpp</code>: abre a janela ou, com <code>--exportar</code>, gera o Gantt sem janela</li>
       </ul></div>
     <div class="camada largo"><h4>Testes: <code>sim_tests</code> (só o núcleo, sem Qt)</h4>
-      <ul><li><code>tests.cpp</code>: cenários calculados à mão, parser, invariantes, sistemas aleatórios (fuzz), edições. 7031 verificações.</li></ul></div>
+      <ul><li><code>tests.cpp</code>: cenários calculados à mão, parser, invariantes, sistemas aleatórios (fuzz), edições. 7080 verificações.</li></ul></div>
   </div>
   <div class="texto">
     <h3>As ideias que sustentam o projeto (e que o professor pode perguntar)</h3>
@@ -1753,7 +1753,7 @@ T3;808000;0;9;10;10          <span class="c">C/T = 0,9: U = 1,80 &gt; 2·5·(2^(
 <section id="testes">
   <div class="cab sem-id"><h2>Como testamos<span>Por que confiamos no resultado</span></h2></div>
   <div class="texto">
-    <p><code>build\sim_tests.exe</code> roda <strong>7031 verificações</strong> (todas passando; <code>--rapido</code> roda menos sistemas aleatórios). Os testes usam só o núcleo, sem Qt.</p>
+    <p><code>build\sim_tests.exe</code> roda <strong>7080 verificações</strong> (todas passando; <code>--rapido</code> roda menos sistemas aleatórios). Os testes usam só o núcleo, sem Qt.</p>
   </div>
   <div class="tabela-wrap">
   <table>
@@ -1779,7 +1779,7 @@ T3;808000;0;9;10;10          <span class="c">C/T = 0,9: U = 1,80 &gt; 2·5·(2^(
 <pre class="codigo">set PATH=C:\Qt\Tools\CMake_64\bin;C:\Qt\Tools\Ninja;C:\Qt\Tools\mingw1310_64\bin;%PATH%
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/mingw_64
 cmake --build build
-build\sim_tests.exe                 <span class="c">7031 checks, 0 falhas</span>
+build\sim_tests.exe                 <span class="c">7080 checks, 0 falhas</span>
 cmake --install build --prefix dist <span class="c">pasta standalone com as DLLs do Qt</span>
 dist\sim_gui.exe exemplo_b.txt</pre>
       <p>Os mesmos comandos estão no topo do <code>CMakeLists.txt</code>. Plano B sem janela: <code>dist\sim_gui.exe --exportar exemplo_b.txt saida</code>.</p></li>
@@ -1861,6 +1861,14 @@ dist\sim_gui.exe exemplo_b.txt</pre>
 task.server = serverTypeFromId(task.id);  <span class="c">// linha 579, só no ramo periódico</span></pre></div>
       <div class="onde"><span class="arq">Model.h</span> <code>serverTypeFromId</code>, linha 191 (<span class="tp fn">função</span> que devolve um <code>ServerType</code>)</div>
       <span class="diga">Se ele insistir ("e um id SS01 com período 0?"): é só uma aperiódica chamada SS01. O prefixo só vale no ramo periódico (D37).</span>
+    </div></details>
+
+    <details><summary>O id pode ter qualquer caractere? E se vier um "@" ou um acento?</summary><div>
+      <p class="rc"><b>Resposta curta.</b> Pode. O id só precisa ser não vazio e único; qualquer caractere é aceito, menos o <code>;</code>, que separa os campos. A unicidade não diferencia maiúsculas, inclusive com acento: <code>ação</code> e <code>AÇÃO</code> são o mesmo id (D73).</p>
+      <p>A chave de comparação é feita por <code>idKey</code> (<span class="tp fn">função</span> que devolve o id em maiúsculas): ela decodifica o UTF-8 e sobe as letras latinas com acento (Latin-1 e Latin Extended-A). Antes ela usava <code>toupper</code>, que só conhece A–Z. Na interface, todo id que entra num texto HTML (painel de estado, detalhe da tarefa) passa por <code>toHtmlEscaped()</code>, então <code>a&lt;b&gt;&amp;c</code> aparece como foi escrito.</p>
+      <div class="onde"><span class="arq">Parser.cpp</span> <code>idKey</code> e <code>parseTaskLine</code> (campo 0) · <span class="arq">MainWindow.cpp</span> <code>idList</code>, <code>showMessage</code> · teste <code>testFreeIds</code></div>
+      <div class="ex"><b>Conferido no motor e na janela:</b> ids <code>T@1</code>, <code>@</code>, <code>tarefa #2!</code>, <code>a&lt;b&gt;&amp;c</code>, <code>ação</code> e <code>X$%</code> carregam, simulam e voltam iguais ao salvar; o painel de estado mostra "Executando: a&lt;b&gt;&amp;c".</div>
+      <span class="diga">Se ele insistir ("e o servidor com id mal formado, tipo SS-1?"): o servidor continua indicado como o enunciado pede, BS/PS/DS/SS + número (D37). SS-1 é uma periódica comum.</span>
     </div></details>
 
     <details><summary>Como a esporádica gera as ativações dela?</summary><div>
@@ -2139,7 +2147,7 @@ result.accepted = fits || !worse;</pre></div>
 
     <details><summary>Como vocês provam que o simulador está certo?</summary><div>
       <p class="rc"><b>Resposta curta.</b> Com quatro camadas de teste: Gantts calculados à mão (inclusive as figuras 2.14–2.17 e o exemplo do professor), invariantes conferidos em todo snapshot, milhares de sistemas sorteados com semente fixa e, na revisão final, um simulador independente em Python comparado instante a instante: 0 divergências em 6 945 sistemas.</p>
-      <span class="diga">Mostre ao vivo: <code>build\sim_tests.exe</code> → 7031 verificações, 0 falhas.</span>
+      <span class="diga">Mostre ao vivo: <code>build\sim_tests.exe</code> → 7080 verificações, 0 falhas.</span>
     </div></details>
   </div>
 
@@ -2206,7 +2214,7 @@ result.accepted = fits || !worse;</pre></div>
     </ol>
     <p>Todas estão em <code>docs/enunciado.md</code> §5, cada uma com o padrão adotado e o ponto único no código (comentário <code>PERGUNTA EM ABERTO Q-xx</code>).</p>
   </div>
-  <footer class="fim">Documentos de referência: <code>docs/design.md</code> (decisões D1–D72), <code>docs/respostas-professor-b.md</code> (R1–R17), <code>docs/projeto-b-teoria.md</code>, <code>docs/projeto-b-explicacao.md</code> (relatório de cada etapa), <code>docs/testes.md</code> §7b–§7f, <code>docs/checklist-B.md</code> e <code>simulador/telas_projeto_b.pdf</code>.</footer>
+  <footer class="fim">Documentos de referência: <code>docs/design.md</code> (decisões D1–D73), <code>docs/respostas-professor-b.md</code> (R1–R18), <code>docs/projeto-b-teoria.md</code>, <code>docs/projeto-b-explicacao.md</code> (relatório de cada etapa), <code>docs/testes.md</code> §7b–§7f, <code>docs/checklist-B.md</code> e <code>simulador/telas_projeto_b.pdf</code>.</footer>
 </section>
 
 </main>
@@ -2767,7 +2775,7 @@ const MAPA = [
   ["simulador/GanttRenderer.cpp, GanttRenderer.h", "4", "Hachura do servidor, borda tracejada da aperiódica, ícones de capacidade e legenda", "+155 / −50"],
   ["simulador/MainWindow.cpp, MainWindow.h", "1234", "Fila de aperiódicas, presas a um servidor (D69), capacidade e servidor de cada tarefa, U e teto no painel", "+100 / −32"],
   ["simulador/Dialogs.h", "12", "Nova tarefa aceita período zero ou negativo e lista de eventos; situação de cada tarefa no resultado da carga", "+33 / −16"],
-  ["simulador/tests.cpp", "1234", "Cenários calculados à mão, edições, sistemas aleatórios, estilo das células e os testes da revisão: 7031 verificações", "+1430 / −30"],
+  ["simulador/tests.cpp", "1234", "Cenários calculados à mão, edições, sistemas aleatórios, estilo das células e os testes da revisão: 7080 verificações", "+1430 / −30"],
   ["simulador/exemplo_b.txt", "", "Novo: exemplo do B, RM com 2 CPUs, PS01, SS01, duas aperiódicas, uma esporádica e uma tarefa recusada", "+9"],
   ["simulador/telas_projeto_b.pdf", "", "Novo: PDF das telas do B, no lugar do telas_projeto_a.pdf. Fonte em docs/telas-b/", "binário"],
   ["docs/respostas-professor-b.md", "", "Conversa do professor transcrita e as regras R1 a R17", "+107"],

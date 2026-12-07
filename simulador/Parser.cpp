@@ -111,6 +111,45 @@ void appendUtf8(std::string& out, std::uint32_t cp) {
     }
 }
 
+// Maiúscula de uma letra latina com acento (Latin-1 e Latin Extended-A, que
+// cobrem o português e as demais línguas europeias de alfabeto latino). Outro
+// código volta igual.
+std::uint32_t upperLatin(std::uint32_t cp) {
+    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 0x20;  // à..þ -> À..Þ (0xF7 é '÷')
+    if (cp == 0xFF) return 0x178;                                    // ÿ -> Ÿ
+    if (cp == 0x131) return 'I';                                     // ı (i sem ponto) -> I
+    // Latin Extended-A alterna maiúscula/minúscula: nos blocos abaixo a
+    // minúscula é a de código ímpar (ou par) logo depois da maiúscula.
+    const bool oddIsLower = (cp >= 0x100 && cp <= 0x137) || (cp >= 0x14A && cp <= 0x177);
+    const bool evenIsLower = (cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E);
+    if ((oddIsLower && cp % 2 == 1) || (evenIsLower && cp % 2 == 0)) return cp - 1;
+    return cp;
+}
+
+// Chave do id para checar se ele é único sem diferenciar maiúsculas [A3.3.2]
+// (D4). O id pode ter qualquer caractere (o professor disse que ele não
+// precisa seguir um padrão), então a comparação também trata letras com
+// acento: "ação" e "AÇÃO" são o mesmo id (D73). O texto já chega em UTF-8
+// (normalizeText); bytes fora de uma letra de 2 bytes são copiados como estão.
+std::string idKey(const std::string& id) {
+    std::string key;
+    for (std::size_t i = 0; i < id.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(id[i]);
+        if (c < 0x80) {
+            key += static_cast<char>(std::toupper(c));
+        } else if (c >= 0xC2 && c <= 0xDF && i + 1 < id.size() &&
+                   (static_cast<unsigned char>(id[i + 1]) & 0xC0) == 0x80) {
+            // Sequência de 2 bytes: U+0080 a U+07FF, onde ficam as letras latinas com acento.
+            const std::uint32_t cp = ((c & 0x1Fu) << 6) | (static_cast<unsigned char>(id[i + 1]) & 0x3Fu);
+            appendUtf8(key, upperLatin(cp));
+            ++i;
+        } else {
+            key += id[i];
+        }
+    }
+    return key;
+}
+
 // true se 'text' é UTF-8 bem formado (sequências de 2 a 4 bytes completas).
 bool isValidUtf8(const std::string& text) {
     for (std::size_t i = 0; i < text.size();) {
@@ -477,19 +516,20 @@ void parseTaskLine(const std::vector<std::string>& fields, int lineNumber, Parse
     bool ok = true;  // a validação continua após um erro, para mostrar todos
 
     // Campo 0: id, obrigatório e único sem diferenciar maiúsculas [A3.3.2]
-    // (D4). O mapa usa a forma em maiúsculas; a tarefa guarda o id como foi
-    // escrito.
+    // (D4). Fora isso é livre: qualquer caractere menos ';', que separa os
+    // campos (D73). O mapa usa a forma em maiúsculas, inclusive das letras com
+    // acento (idKey); a tarefa guarda o id como foi escrito.
     task.id = fieldAt(fields, 0);
-    std::string idKey = toUpper(task.id);
+    const std::string key = idKey(task.id);
     if (task.id.empty()) {
         addMessage(result, MsgCode::TaskMissingField, {line, "id"});
         ok = false;
-    } else if (usedIds.count(idKey) > 0) {
+    } else if (usedIds.count(key) > 0) {
         addMessage(result, MsgCode::TaskDuplicateId,
-                   {line, task.id, std::to_string(usedIds.at(idKey))});
+                   {line, task.id, std::to_string(usedIds.at(key))});
         ok = false;
     } else {
-        usedIds[idKey] = lineNumber;
+        usedIds[key] = lineNumber;
     }
 
     // Campos 2 a 5. As mensagens usam os nomes do formato do arquivo [A3.3].

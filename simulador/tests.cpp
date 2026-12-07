@@ -2832,6 +2832,69 @@ static void testReviewFixes() {
     }
 }
 
+// -----------------------------------------------------------------------------
+// Ids livres (docs/testes.md §7g, D73): o professor disse que o id não precisa
+// seguir um padrão. Qualquer caractere menos ';' é aceito, e a comparação sem
+// diferenciar maiúsculas vale também para letras com acento.
+// -----------------------------------------------------------------------------
+
+static void testFreeIds() {
+    // ID-1: caracteres especiais carregam, simulam e voltam iguais ao salvar.
+    const std::string text = "RM;1;1\n"
+                             "T@1;E6194B;0;1;20;20\n"
+                             "@;3CB44B;0;1;20;20\n"
+                             "tarefa #2!;4363D8;0;1;20;20\n"
+                             "a<b>&c;F58231;0;1;20;20\n"
+                             "ação;911EB4;0;1;20;20\n"
+                             "X$%;42D4F4;3;1;0\n";
+    const ParseResult r = parse(text);
+    CHECK(r.ok());
+    CHECK_EQ(r.config.tasks.size(), 6u);
+    const std::vector<std::string> ids = {"T@1", "@", "tarefa #2!", "a<b>&c", "ação", "X$%"};
+    for (std::size_t i = 0; i < ids.size() && i < r.config.tasks.size(); ++i) {
+        CHECK_EQ(r.config.tasks[i].id, ids[i]);
+        CHECK(!r.config.tasks[i].ignored);
+    }
+    Simulator sim;
+    CHECK(sim.load(r.config));
+    CHECK(sim.runToEnd().finished);
+    const ParseResult again = parse(parser::serializeConfig(r.config));
+    CHECK(again.ok());
+    for (std::size_t i = 0; i < ids.size() && i < again.config.tasks.size(); ++i) {
+        CHECK_EQ(again.config.tasks[i].id, ids[i]);
+    }
+
+    // ID-2: maiúsculas e minúsculas com acento contam como o mesmo id [A3.3.2].
+    const std::vector<std::pair<std::string, std::string>> same = {
+        {"ação", "AÇÃO"}, {"Ñandu", "ñANDU"}, {"ÿ1", "Ÿ1"}, {"ā", "Ā"}, {"ĺ", "Ĺ"}, {"ž", "Ž"}, {"ı", "I"}};
+    for (const auto& [first, second] : same) {
+        const ParseResult dup = parse("RM;1;1\n" + first + ";E6194B;0;1;20;20\n" + second + ";3CB44B;0;1;20;20\n");
+        CHECK(!dup.ok());
+        CHECK(hasMessage(dup.errors, {"Linha 3", "'" + second + "'", "linha 2"}));
+    }
+    // Símbolos e letras diferentes continuam diferentes: × (U+00D7) e ÷ (U+00F7)
+    // não são maiúscula/minúscula um do outro; "é" e "e" são letras distintas.
+    CHECK(parse("RM;1;1\na×;E6194B;0;1;20;20\na÷;3CB44B;0;1;20;20\n").ok());
+    CHECK(parse("RM;1;1\né;E6194B;0;1;20;20\ne;3CB44B;0;1;20;20\n").ok());
+
+    // ID-3: arquivo em ANSI (Windows-1252) é convertido para UTF-8 antes da
+    // comparação: "ação" e "AÇÃO" também colidem nele.
+    const ParseResult ansi = parse("RM;1;1\na\xE7\xE3o;E6194B;0;1;20;20\nA\xC7\xC3O;3CB44B;0;1;20;20\n");
+    CHECK(!ansi.ok());
+    CHECK(hasMessage(ansi.errors, {"Linha 3", "'AÇÃO'", "linha 2"}));
+
+    // ID-4: a Tela 4 (AddTask) usa a mesma regra do parser.
+    Simulator add = loadSim("RM;1;1\nação;E6194B;0;1;20;20\n");
+    Edit e = makeEdit(EditKind::AddTask);
+    e.newTask.id = "AÇÃO";
+    e.newTask.duration = 1;
+    e.newTask.period = 20;
+    expectRefused(add, e, "já é usado");
+    e.newTask.id = "a<b>&c";
+    CHECK(add.applyEdit(e).ok);
+    CHECK_EQ(add.current().tasks.back().id, std::string("a<b>&c"));
+}
+
 // Executa todos os testes e imprime o placar "N checks, M falhas".
 int main(int argc, char* argv[]) {
     // 'sim_tests --grid': imprime as grades de G1, G2 (RM e EDF) e G3 e sai.
@@ -2887,6 +2950,7 @@ int main(int argc, char* argv[]) {
     testAdmission();
     testAdmissionEdits();
     testReviewFixes();
+    testFreeIds();
 
     std::cout << g_checks << " checks, " << g_fails << " falhas\n";
     return g_fails == 0 ? 0 : 1;

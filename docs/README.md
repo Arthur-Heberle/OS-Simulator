@@ -15,7 +15,7 @@ Os documentos ficam nesta pasta sem subpastas de propósito: o `CLAUDE.md`, o `A
 | Documento | Para quê |
 |---|---|
 | `enunciado.md` | O que o professor exige; respostas às dúvidas; perguntas em aberto (§5). **Vence qualquer outro documento** |
-| `design.md` | Decisões D1–D72, arquitetura, `Model.h`, semântica do motor, parser, edição, Gantt, telas |
+| `design.md` | Decisões D1–D73, arquitetura, `Model.h`, semântica do motor, parser, edição, Gantt, telas |
 | `planejamento.md` | Fases executadas (A) e etapas do B (B1 a B6) |
 | `testes.md` | Cenários calculados à mão, casos do parser, invariantes, fuzz (§7b–§7f para o B) |
 | `checklist-A.md`, `checklist-B.md` | Cada requisito com a evidência |
